@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 2026-12-09: 1365 포털(용인·성남·서울, 모집중·청소년) 브라우저 동기화분 병합 -->
+<title>청소년 봉사 찾기</title>
+<style>
+:root{
+  --paper:#F4EFE3; --card:#FFFCF4; --card2:#FBF6E9;
+  --ink:#23262A; --ink2:#5F656D; --ink3:#8A8F96;
+  --line:#DED5C3; --line2:#EBE3D2;
+  --navy:#1E3A5F; --stamp:#BC3F33; --ok:#2C7358; --amber:#B7791F; --hl:#F2D06B;
+  --lv1:#3F7E63; --lv2:#B7791F; --lv3:#A8442F;
+  --shadow:0 1px 0 rgba(35,38,42,.05), 0 6px 14px -10px rgba(35,38,42,.35);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --paper:#15181C; --card:#1D2126; --card2:#191D22;
+    --ink:#EDE9E0; --ink2:#A2A8AF; --ink3:#767C84;
+    --line:#2C3138; --line2:#242930;
+    --navy:#8FB2DD; --stamp:#E0796B; --ok:#63C295; --amber:#D9A24A; --hl:#C9A44E;
+    --lv1:#6FC39A; --lv2:#D9A24A; --lv3:#E0796B;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 10px 20px -14px rgba(0,0,0,.8);
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  background:var(--paper); color:var(--ink);
+  font-family:Pretendard,-apple-system,BlinkMacSystemFont,"Malgun Gothic",system-ui,sans-serif;
+  font-size:15px; line-height:1.5;
+  padding-bottom:calc(74px + env(safe-area-inset-bottom));
+  -webkit-text-size-adjust:100%;
+}
+.wrap{max-width:780px;margin:0 auto;padding:0 14px}
+h1,h2,h3,h4{margin:0;font-weight:800;letter-spacing:-.02em}
+button{font-family:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:inherit}
+
+/* ---------- header ---------- */
+header.top{padding:calc(14px + env(safe-area-inset-top)) 0 10px;border-bottom:1px solid var(--line)}
+.brandline{display:flex;align-items:center;gap:10px}
+.seal{
+  width:38px;height:38px;flex:0 0 38px;border-radius:10px;
+  background:var(--navy);color:#fff;display:grid;place-items:center;
+  font-family:"Do Hyeon",Pretendard,sans-serif;font-size:19px;letter-spacing:0
+}
+@media (prefers-color-scheme: dark){ .seal{color:#101317} }
+.brandline h1{font-family:"Do Hyeon","Malgun Gothic",sans-serif;font-size:23px;line-height:1.15}
+.brandline .sub{margin:2px 0 0;font-size:12px;color:var(--ink2)}
+.statline{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:9px;font-size:12px;color:var(--ink2)}
+.statline b{color:var(--ink);font-variant-numeric:tabular-nums}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px;vertical-align:1px}
+.dot.on{background:var(--ok)} .dot.off{background:var(--stamp)} .dot.warn{background:var(--amber)}
+.srcnote{margin-top:6px;font-size:11px;color:var(--ink3);line-height:1.45}
+
+/* ---------- tabs ---------- */
+.tabbar{
+  position:fixed;left:0;right:0;bottom:0;z-index:40;max-width:780px;margin:0 auto;
+  background:var(--card);border-top:1px solid var(--line);
+  padding:6px 8px calc(6px + env(safe-area-inset-bottom));
+  display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;
+  box-shadow:0 -8px 22px -18px rgba(0,0,0,.6);
+}
+.tabbar button{
+  display:grid;justify-items:center;gap:2px;padding:7px 2px;border-radius:11px;
+  font-size:11.5px;font-weight:700;color:var(--ink3);letter-spacing:-.01em
+}
+.tabbar button .ic{font-size:17px;line-height:1}
+.tabbar button[aria-selected="true"]{background:var(--paper);color:var(--ink)}
+.tabbar .cnt{
+  display:inline-block;min-width:16px;padding:0 5px;border-radius:8px;
+  background:var(--stamp);color:#fff;font-size:10px;line-height:15px;margin-left:3px;vertical-align:1px
+}
+
+/* ---------- filters ---------- */
+.filters{padding:12px 0 6px;position:sticky;top:0;background:var(--paper);z-index:20}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;margin:0 -14px;padding-left:14px;padding-right:14px}
+.chips::-webkit-scrollbar{display:none}
+.chip{
+  flex:0 0 auto;border:1px solid var(--line);background:var(--card);
+  border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;color:var(--ink2);
+  display:flex;align-items:center;gap:5px;white-space:nowrap
+}
+.chip .n{font-size:11px;color:var(--ink3);font-variant-numeric:tabular-nums}
+.chip[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+@media (prefers-color-scheme: dark){ .chip[aria-pressed="true"]{color:#101317} }
+.chip[aria-pressed="true"] .n{color:rgba(255,255,255,.75)}
+@media (prefers-color-scheme: dark){ .chip[aria-pressed="true"] .n{color:rgba(0,0,0,.6)} }
+.row2{display:flex;gap:6px;align-items:center;margin-top:8px;overflow-x:auto;scrollbar-width:none}
+.row2::-webkit-scrollbar{display:none}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card);flex:0 0 auto}
+.seg button{padding:6px 10px;font-size:12.5px;font-weight:700;color:var(--ink2);border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--card2);color:var(--ink);box-shadow:inset 0 -2px 0 var(--navy)}
+.tgl{
+  flex:0 0 auto;border:1px solid var(--line);background:var(--card);border-radius:10px;
+  padding:6px 10px;font-size:12.5px;font-weight:700;color:var(--ink2);display:flex;align-items:center;gap:5px
+}
+.tgl[aria-pressed="true"]{border-color:var(--ok);color:var(--ok);background:color-mix(in srgb,var(--ok) 8%,var(--card))}
+.tgl .box{width:12px;height:12px;border:1.5px solid currentColor;border-radius:3px;display:grid;place-items:center;font-size:9px;line-height:1}
+.sortsel{margin-left:auto;flex:0 0 auto;border:0;background:transparent;color:var(--ink2);font-size:12.5px;font-weight:700;padding:6px 2px;font-family:inherit}
+.hint{font-size:11.5px;color:var(--ink3);margin:8px 0 2px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.hint button{color:var(--navy);font-weight:700;text-decoration:underline;text-underline-offset:2px}
+
+/* ---------- cards ---------- */
+.list{display:grid;gap:10px;padding:6px 0 18px}
+@media (min-width:700px){ .list{grid-template-columns:1fr 1fr} }
+.card{
+  position:relative;background:var(--card);border:1px solid var(--line);border-radius:13px;
+  padding:12px 12px 11px 16px;box-shadow:var(--shadow);overflow:hidden;text-align:left;width:100%;
+  display:block
+}
+.card:active{transform:scale(.994)}
+.card .rail{position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--lv2)}
+.card .rail.l1{background:var(--lv1)} .card .rail.l3{background:var(--lv3)}
+.ctop{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-right:58px;min-height:20px}
+.src{font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:5px;letter-spacing:-.01em}
+.src.dovol{background:color-mix(in srgb,var(--navy) 12%,var(--card));color:var(--navy);border:1px solid color-mix(in srgb,var(--navy) 28%,transparent)}
+.src.s1365{background:color-mix(in srgb,var(--ok) 12%,var(--card));color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 28%,transparent)}
+.reg{font-size:10.5px;color:var(--ink3);font-weight:700}
+.stamp{
+  position:absolute;right:9px;top:9px;transform:rotate(-5deg);
+  border:1.5px solid var(--stamp);color:var(--stamp);border-radius:6px;
+  padding:1px 6px;font-family:"Barlow Condensed",Pretendard,sans-serif;
+  font-size:15px;font-weight:700;letter-spacing:.02em;line-height:1.5;
+  background:color-mix(in srgb,var(--stamp) 7%,transparent)
+}
+.stamp.soon{background:var(--stamp);color:#fff}
+.stamp.q{border-style:dashed;border-color:var(--line);color:var(--ink3)}
+.card h3{font-size:14.5px;line-height:1.35;margin:6px 0 3px;letter-spacing:-.02em}
+.card .org{font-size:12px;color:var(--ink2);margin:0 0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .when{font-size:12.5px;color:var(--ink);margin:0 0 7px;font-variant-numeric:tabular-nums}
+.card .when b{font-weight:800}
+.card .when span{color:var(--ink3)}
+.badges{display:flex;flex-wrap:wrap;gap:4px}
+.b{font-size:10.5px;font-weight:700;padding:2px 6px;border-radius:5px;border:1px solid var(--line);color:var(--ink2);background:var(--card2)}
+.b.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent);background:color-mix(in srgb,var(--ok) 9%,var(--card))}
+.b.no{color:var(--stamp);border-color:color-mix(in srgb,var(--stamp) 35%,transparent);background:color-mix(in srgb,var(--stamp) 8%,var(--card))}
+.b.warn{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 35%,transparent);background:color-mix(in srgb,var(--amber) 9%,var(--card))}
+.lv{display:inline-flex;align-items:center;gap:3px}
+.lv i{width:7px;height:7px;border-radius:2px;background:var(--line);display:inline-block}
+.lv i.on{background:var(--ink2)}
+.lv.l1 i.on{background:var(--lv1)} .lv.l2 i.on{background:var(--lv2)} .lv.l3 i.on{background:var(--lv3)}
+.empty{padding:26px 12px;text-align:center;color:var(--ink3);font-size:13px;line-height:1.7}
+.empty b{color:var(--ink2);display:block;margin-bottom:4px;font-size:14px}
+
+/* ---------- schedule ---------- */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0;box-shadow:var(--shadow)}
+.panel h2{font-size:15px;margin-bottom:4px}
+.panel p.lead{font-size:12.5px;color:var(--ink2);margin:0 0 12px;line-height:1.6}
+.field{margin-bottom:10px}
+.field > label{display:block;font-size:12px;font-weight:800;color:var(--ink2);margin-bottom:5px}
+.inp{
+  width:100%;border:1px solid var(--line);background:var(--paper);border-radius:9px;
+  padding:9px 10px;font-size:14px;font-family:inherit;color:var(--ink)
+}
+.inp:focus{outline:2px solid color-mix(in srgb,var(--navy) 45%,transparent);outline-offset:1px}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dows{display:flex;gap:5px;flex-wrap:wrap}
+.dow{
+  width:36px;height:34px;border:1px solid var(--line);border-radius:9px;background:var(--paper);
+  font-size:12.5px;font-weight:800;color:var(--ink2);display:grid;place-items:center
+}
+.dow[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+@media (prefers-color-scheme: dark){ .dow[aria-pressed="true"]{color:#101317} }
+.dow.sun{color:var(--stamp)} .dow.sat{color:var(--navy)}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  background:var(--navy);color:#fff;border-radius:10px;padding:11px 14px;font-size:14px;font-weight:800;
+  width:100%;letter-spacing:-.01em
+}
+@media (prefers-color-scheme: dark){ .btn{color:#101317} }
+.btn.ghost{background:transparent;color:var(--ink2);border:1px solid var(--line);font-weight:700}
+.btn.sm{padding:8px 12px;font-size:13px;width:auto}
+.btn.danger{background:transparent;color:var(--stamp);border:1px solid color-mix(in srgb,var(--stamp) 40%,transparent)}
+.srow{
+  display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px dashed var(--line2)
+}
+.srow:last-child{border-bottom:0}
+.srow .si{flex:1;min-width:0}
+.srow .st{font-size:13.5px;font-weight:800}
+.srow .sd{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.xbtn{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);color:var(--ink3);display:grid;place-items:center;font-size:15px;flex:0 0 30px}
+.presets{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.presets button{font-size:11.5px;font-weight:700;color:var(--navy);border:1px dashed color-mix(in srgb,var(--navy) 40%,transparent);border-radius:8px;padding:6px 9px}
+
+/* ---------- favorites ---------- */
+.fav{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:13px;margin-bottom:10px;box-shadow:var(--shadow)}
+.fav.urgent{border-color:color-mix(in srgb,var(--stamp) 45%,var(--line))}
+.fav .fhead{display:flex;gap:8px;align-items:flex-start}
+.fav .fhead h3{font-size:15px;line-height:1.35;flex:1;min-width:0}
+.fav .dday{
+  flex:0 0 auto;text-align:center;border:1.5px solid var(--stamp);border-radius:8px;padding:2px 7px;
+  font-family:"Barlow Condensed",Pretendard,sans-serif;font-size:19px;font-weight:700;color:var(--stamp);line-height:1.1
+}
+.fav .dday.pass{border-color:var(--line);color:var(--ink3)}
+.fav .dday small{display:block;font-size:9.5px;letter-spacing:0;font-family:Pretendard,sans-serif;font-weight:700}
+.fav .fmeta{font-size:12.5px;color:var(--ink2);margin:6px 0 0;line-height:1.6}
+.fav .fmeta b{color:var(--ink)}
+.fav .steps{margin:10px 0 0;padding:10px 11px;background:var(--card2);border:1px dashed var(--line);border-radius:10px;font-size:12.5px;line-height:1.65;color:var(--ink2)}
+.fav .steps b{color:var(--ink)}
+.fav .steps ol{margin:6px 0 0;padding-left:17px}
+.fav .steps li{margin:2px 0}
+.fav .facts{display:grid;gap:4px;margin:8px 0 0;font-size:12.5px;line-height:1.6}
+.fav .facts div{display:flex;gap:6px}
+.fav .facts dt{flex:0 0 52px;color:var(--ink3);font-weight:700}
+.fav .facts dd{margin:0;color:var(--ink);flex:1;min-width:0}
+.fav .actions{display:flex;gap:8px;margin-top:11px}
+.fav .actions .btn{flex:1}
+
+/* ---------- sheet ---------- */
+.veil{position:fixed;inset:0;background:rgba(15,17,20,.45);z-index:60;opacity:0;pointer-events:none;transition:opacity .18s}
+.veil.on{opacity:1;pointer-events:auto}
+.sheet{
+  position:fixed;left:0;right:0;bottom:0;z-index:61;max-height:88vh;overflow-y:auto;max-width:780px;margin:0 auto;
+  background:var(--card);border-radius:18px 18px 0 0;border-top:1px solid var(--line);
+  padding:14px 16px calc(20px + env(safe-area-inset-bottom));
+  transform:translateY(102%);transition:transform .22s ease;
+  -webkit-overflow-scrolling:touch
+}
+.sheet.on{transform:translateY(0)}
+.sheet .grab{width:38px;height:4px;border-radius:3px;background:var(--line);margin:0 auto 12px}
+.sheet .stop{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.sheet h2{font-size:18px;line-height:1.35;flex:1;min-width:0}
+.sheet .close{flex:0 0 30px;width:30px;height:30px;border-radius:9px;border:1px solid var(--line);color:var(--ink2);display:grid;place-items:center;font-size:16px}
+.sheet .org2{font-size:13px;color:var(--ink2);margin:6px 0 0}
+.sheet .badges{margin:10px 0 0}
+.kv{display:grid;gap:7px;margin:13px 0 0;font-size:13.5px;line-height:1.6}
+.kv div{display:flex;gap:8px}
+.kv dt{flex:0 0 64px;color:var(--ink3);font-weight:700;font-size:12.5px;padding-top:1px}
+.kv dd{margin:0;flex:1;min-width:0}
+.sheet h4{font-size:13px;margin:16px 0 6px;color:var(--ink);letter-spacing:-.01em;border-left:3px solid var(--navy);padding-left:8px}
+.sheet .box{background:var(--card2);border:1px solid var(--line2);border-radius:10px;padding:10px 11px;font-size:13px;line-height:1.7;color:var(--ink2);white-space:pre-wrap;word-break:break-word}
+.sheet .box b{color:var(--ink)}
+.sheet .cta{display:flex;gap:8px;margin-top:16px}
+.sheet .cta .btn{flex:1}
+.plink{display:block;text-align:center;font-size:12px;color:var(--ink3);margin-top:12px;text-decoration:underline;text-underline-offset:3px}
+.legend{display:grid;gap:9px;font-size:13px;line-height:1.6;color:var(--ink2)}
+.legend b{color:var(--ink)}
+.legend .lg{display:flex;gap:9px}
+.legend .sw{flex:0 0 5px;border-radius:3px;background:var(--lv2)}
+.legend .sw.l1{background:var(--lv1)} .legend .sw.l3{background:var(--lv3)}
+footer.foot{padding:14px 0 26px;font-size:11px;color:var(--ink3);line-height:1.7;border-top:1px dashed var(--line);margin-top:8px}
+.toast{
+  position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translate(-50%,10px);
+  background:var(--ink);color:var(--paper);font-size:12.5px;font-weight:700;padding:8px 14px;border-radius:999px;
+  opacity:0;pointer-events:none;transition:.2s;z-index:70
+}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brandline">
+      <div class="seal">봉</div>
+      <div>
+        <h1>청소년 봉사 찾기</h1>
+        <p class="sub" id="subline">성남 · 용인 · 서울 · 고등학생 남학생</p>
+      </div>
+    </div>
+    <div class="statline" id="statline"></div>
+    <div class="srcnote" id="srcnote"></div>
+  </header>
+
+  <main>
+    <section id="view-find">
+      <div class="filters">
+        <div class="chips" id="regionChips"></div>
+        <div class="row2">
+          <div class="seg" id="periodSeg">
+            <button data-p="wv" aria-pressed="true">주말·방학</button>
+            <button data-p="w" aria-pressed="false">주말</button>
+            <button data-p="v" aria-pressed="false">방학</button>
+            <button data-p="all" aria-pressed="false">전체</button>
+          </div>
+          <button class="tgl" id="maleTgl" aria-pressed="true"><span class="box">✓</span>남학생 가능만</button>
+          <button class="tgl" id="freeTgl" aria-pressed="false"><span class="box"></span>빈 시간만</button>
+          <select class="sortsel" id="sortSel" aria-label="정렬">
+            <option value="date">활동일 순</option>
+            <option value="due">마감 임박순</option>
+            <option value="easy">쉬운 것부터</option>
+          </select>
+        </div>
+        <div class="hint" id="hintline"></div>
+      </div>
+      <div class="list" id="list"></div>
+    </section>
+
+    <section id="view-sched" hidden>
+      <div class="panel">
+        <h2>내 일정 넣기</h2>
+        <p class="lead">학교·학원·가족 일정처럼 이미 정해진 시간을 넣어 두면, 겹치지 않는 봉사만 골라 볼 수 있습니다.</p>
+        <div class="field">
+          <label>반복인가요, 하루인가요?</label>
+          <div class="seg" id="schedType" style="width:100%">
+            <button data-t="dow" aria-pressed="true" style="flex:1">매주 같은 요일</button>
+            <button data-t="date" aria-pressed="false" style="flex:1">특정 날짜</button>
+          </div>
+        </div>
+        <div class="field" id="dowField">
+          <label>요일</label>
+          <div class="dows" id="dowPick"></div>
+        </div>
+        <div class="field" id="dateField" hidden>
+          <label>날짜</label>
+          <input class="inp" type="date" id="schedDate">
+        </div>
+        <div class="field">
+          <label>시간</label>
+          <div class="duo">
+            <input class="inp" type="time" id="schedStart" value="09:00">
+            <input class="inp" type="time" id="schedEnd" value="12:00">
+          </div>
+        </div>
+        <div class="field">
+          <label>이름 (선택)</label>
+          <input class="inp" type="text" id="schedName" placeholder="예: 학교, 수학학원">
+        </div>
+        <button class="btn" id="addSched">일정 추가</button>
+        <div class="presets">
+          <button data-pre="school">학교 월–금 08:30–16:30</button>
+          <button data-pre="sat">토요일 학원 10:00–13:00</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>등록된 일정 <span id="schedCount" style="font-size:12px;color:var(--ink3);font-weight:700"></span></h2>
+        <div id="schedList"></div>
+      </div>
+    </section>
+
+    <section id="view-fav" hidden>
+      <div class="panel" style="margin-top:12px">
+        <h2>1차 선택한 봉사</h2>
+        <p class="lead">찜한 순서와 상관없이 <b>모집 마감이 가까운 순</b>으로 보여 드립니다. 마감일은 원문 공고에서 확인한 값입니다.</p>
+        <div id="favList"></div>
+      </div>
+      <div class="panel">
+        <h2>신청, 이렇게 하면 됩니다</h2>
+        <div class="legend" style="margin-top:8px">
+          <div class="lg"><div class="sw"></div><div><b>두볼(youth.go.kr)</b> — 청소년활동 → 청소년자원봉사 Dovol → 봉사활동 찾기 → 활동명 → [활동 신청]. 1인당 3개까지 신청되고, 3회 불참하면 3개월간 신청이 막힙니다. 신청 후 마이페이지 → 봉사활동 관리에서 신청내역·계획서를 확인하세요.</div></div>
+          <div class="lg"><div class="sw l1"></div><div><b>1365 자원봉사포털</b> — 1365.go.kr 로그인 → 봉사참여 → 봉사신청 → 공고 확인 후 신청. 기관 승인 뒤 활동하고, 활동 1~2주 후 [나의 자원봉사]에서 확인서를 발급하거나 NEIS로 보낼 수 있습니다. 용인·성남·서울 공고는 브라우저로 직접 받아와 동기화해 두었습니다.</div></div>
+          <div class="lg"><div class="sw l3"></div><div><b>공통</b> — 중·고등학생은 평일 인정 시간이 학교마다 다릅니다. 신청 전 담임 선생님께 인정 시간을 확인하고, 준비물·복장은 공고의 안내를 따르세요.</div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot" id="foot"></footer>
+</div>
+
+<nav class="tabbar" role="tablist">
+  <button role="tab" data-tab="find" aria-selected="true"><span class="ic">🔎</span>찾기</button>
+  <button role="tab" data-tab="sched" aria-selected="false"><span class="ic">🗓</span>내 일정</button>
+  <button role="tab" data-tab="fav" aria-selected="false"><span class="ic">📌</span>찜·신청<span class="cnt" id="favCnt" hidden>0</span></button>
+</nav>
+
+<div class="veil" id="veil"></div>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="봉사 상세">
+  <div class="grab"></div>
+  <div id="sheetBody"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ======================================================= 상태 */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const DOWS = ['월','화','수','목','금','토','일'];
+
+const S = {
+  all: [], meta: {}, details: {}, tab: 'find',
+  region: 'all', period: 'wv', maleOnly: true, freeOnly: false, sort: 'date',
+  schedType: 'dow', dowPick: [0,1,2,3,4],
+};
+try {
+  const v = JSON.parse(sessionStorage.getItem('view') || '{}');
+  Object.assign(S, v);
+} catch (e) {}
+
+let initial = {};
+try { initial = (window.initialData && typeof window.initialData === 'object') ? window.initialData : {}; } catch (e) {}
+
+/* ======================================================= 저장소 */
+const LSK = {
+  keys: p => Object.keys(localStorage).filter(k => k.indexOf(p) === 0),
+  get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del: k => { try { localStorage.removeItem(k); } catch (e) {} },
+};
+const favs = () => LSK.keys('fav:').map(k => LSK.get(k)).filter(Boolean);
+const scheds = () => LSK.keys('sched:').map(k => LSK.get(k)).filter(Boolean);
+
+/* ======================================================= 유틸 */
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const toMin = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+const today = () => { const d = new Date(); d.setHours(0,0,0,0); return d; };
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const dparse = s => { if (!s) return null; const p = s.split('-').map(Number); return new Date(p[0], p[1]-1, p[2]); };
+const daysTo = s => { const d = dparse(s); if (!d) return null; return Math.round((d - today()) / 86400000); };
+const dowOf = s => { const d = dparse(s); return d ? (d.getDay() + 6) % 7 : null; };
+const md = s => { const d = dparse(s); return d ? `${d.getMonth()+1}.${d.getDate()}` : ''; };
+const mdow = s => { const w = dowOf(s); return w == null ? '' : `(${DOWS[w]})`; };
+const lvName = l => (l === 3 ? '체력·전문' : l === 1 ? '쉬움' : '보통');
+const lvShort = l => (l === 3 ? '상' : l === 1 ? '하' : '중');
+const ruleOf = p => {
+  if (p.u) return p.u;
+  const id = String(p.id || '');
+  if (id.indexOf('d:') === 0) {
+    return 'https://www.youth.go.kr/youth/dvl/ey/vlntwkAct/vlntwkActRcritDtl.yt?curMenuSn=434&kProgrmSn=' + id.slice(2);
+  }
+  if (id.indexOf('s:') === 0) {
+    return 'https://1365.go.kr/vols/P9210/partcptn/timeCptn.do?type=show&progrmRegistNo=' + id.slice(2);
+  }
+  if (id.indexOf('p:') === 0) {
+    return 'https://www.1365.go.kr/vols/1572247904127/partcptn/timeCptn.do?type=show&progrmRegistNo=' + id.slice(2);
+  }
+  return '#';
+};
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 1800);
+}
+function saveView() {
+  try { sessionStorage.setItem('view', JSON.stringify({ region: S.region, period: S.period, maleOnly: S.maleOnly, freeOnly: S.freeOnly, sort: S.sort, tab: S.tab })); } catch (e) {}
+}
+
+/* ======================================================= 일정 겹침 */
+function conflictOf(p, list) {
+  let out = 'no';
+  const d0 = p.d, d1 = p.d2 || p.d;
+  const pdows = (p.dw && p.dw.length) ? p.dw : (p.d ? [dowOf(p.d)] : []);
+  for (const s of list) {
+    let hit = false;
+    if (s.t === 'date') {
+      if (s.date && d0 && s.date >= d0 && s.date <= d1) hit = true;
+    } else {
+      const dows = s.dw || [];
+      if (dows.length && pdows.some(d => dows.indexOf(d) >= 0)) hit = true;
+    }
+    if (!hit) continue;
+    if (p.st && p.en && s.s && s.e) {
+      const a1 = toMin(p.st), a2 = toMin(p.en), b1 = toMin(s.s), b2 = toMin(s.e);
+      if (a1 != null && a2 != null && b1 != null && b2 != null && a1 < b2 && b2 > a1 && b1 < a2) out = 'yes';
+    } else {
+      const len = (toMin(s.e) != null && toMin(s.s) != null) ? toMin(s.e) - toMin(s.s) : 0;
+      if (len >= 360) out = 'yes';
+      else if (out !== 'yes') out = 'maybe';
+    }
+  }
+  return out;
+}
+
+/* ======================================================= 목록 그리기 */
+function chipCount(r) {
+  const c = S.meta.counts || {};
+  return r === 'all' ? (c.total || S.all.length) : (c[r] || 0);
+}
+
+function renderChips() {
+  const box = $('#regionChips');
+  const rows = [['all','전체'],['성남','성남'],['용인','용인'],['서울','서울']];
+  box.innerHTML = rows.map(([k, label]) =>
+    `<button class="chip" data-r="${k}" aria-pressed="${S.region === k}">${label}<span class="n">${chipCount(k)}</span></button>`
+  ).join('');
+}
+
+function passFilter(p, schedList) {
+  if (S.region !== 'all' && p.r !== S.region && p.r !== '전국') return false;
+  if (S.maleOnly && p.m === 0) return false;
+  if (S.period === 'w' && !p.w) return false;
+  if (S.period === 'v' && !p.v) return false;
+  if (S.period === 'wv' && !p.w && !p.v) return false;
+  if (S.freeOnly && conflictOf(p, schedList) === 'yes') return false;
+  return true;
+}
+
+function sortList(a, b) {
+  const dn = x => (x == null ? 9999 : x);
+  if (S.sort === 'due') {
+    const x = daysTo(a.rt), y = daysTo(b.rt);
+    return dn(x) - dn(y) || String(a.d || '9999').localeCompare(String(b.d || '9999'));
+  }
+  if (S.sort === 'easy') return (a.lv - b.lv) || String(a.d || '9999').localeCompare(String(b.d || '9999'));
+  return String(a.d || '9999').localeCompare(String(b.d || '9999'));
+}
+
+function whenText(p) {
+  if (p.d && p.d2 && p.d2 !== p.d) {
+    return `<b>${md(p.d)}${mdow(p.d)} ~ ${md(p.d2)}${mdow(p.d2)}</b> <span>${p.cat || ''}</span>`;
+  }
+  if (!p.d) return '활동일 미정';
+  const t = (p.st && p.en) ? ` ${p.st}–${p.en}` : '';
+  const h = p.h ? ` · ${p.h}시간` : '';
+  return `<b>${md(p.d)}${mdow(p.d)}</b>${t}${h}`;
+}
+
+function stampHtml(p) {
+  const d = daysTo(p.rt);
+  if (d == null) return '<span class="stamp q">D-?</span>';
+  if (d < 0) return '<span class="stamp q">마감</span>';
+  if (d === 0) return '<span class="stamp soon">D-DAY</span>';
+  return `<span class="stamp ${d <= 3 ? 'soon' : ''}">D-${d}</span>`;
+}
+
+function cardHtml(p, schedList) {
+  const cf = conflictOf(p, schedList);
+  const male = p.m === 1 ? '<span class="b ok">남학생 가능</span>'
+    : p.m === 0 ? '<span class="b no">여학생 전용</span>'
+    : '<span class="b">성별 확인 필요</span>';
+  const lv = p.lv || 2;
+  const dots = `<span class="b lv l${lv}"><i class="on"></i><i class="${lv>=2?'on':''}"></i><i class="${lv>=3?'on':''}"></i>${lvName(lv)}</span>`;
+  const tags = [];
+  if (p.w) tags.push('<span class="b">주말</span>');
+  if (p.v) tags.push('<span class="b">방학</span>');
+  if (cf === 'yes') tags.push('<span class="b no">일정 겹침</span>');
+  if (cf === 'maybe') tags.push('<span class="b warn">겹칠 수 있음</span>');
+  if (p.a != null && p.c != null && typeof p.c === 'number' && p.a >= p.c) tags.push('<span class="b no">정원 마감</span>');
+  const src = p.s === '두볼' ? '<span class="src dovol">두볼</span>' : '<span class="src s1365">1365</span>';
+  return `<article class="card" role="button" tabindex="0" data-id="${esc(p.id)}">
+    <div class="rail l${lv}"></div>
+    <div class="ctop">${src}<span class="reg">${esc(p.r)}</span></div>
+    ${stampHtml(p)}
+    <h3>${esc(p.t)}</h3>
+    <p class="org">${esc(p.o || '')}</p>
+    <p class="when">${whenText(p)}</p>
+    <div class="badges">${male}${dots}${tags.join('')}</div>
+  </article>`;
+}
+
+function renderList() {
+  const schedList = scheds();
+  const items = S.all.filter(p => passFilter(p, schedList)).sort(sortList);
+  const box = $('#list');
+  const hiddenMale = S.all.filter(p => p.m === 0).length;
+  const total = S.all.filter(p => (S.region === 'all' || p.r === S.region || p.r === '전국')).length;
+
+  $('#hintline').innerHTML =
+    `<span>조건에 맞는 <b>${items.length}</b>건 / ${total}건</span>` +
+    (S.maleOnly && hiddenMale ? `<button id="showFemale">여학생 전용 ${hiddenMale}건 제외됨</button>` : '') +
+    `<button id="lvInfo">난이도 기준</button>` +
+    (S.freeOnly ? '<button id="clearSchedHint">내 일정 기준으로 거르는 중</button>' : '');
+
+  if (!items.length) {
+    box.innerHTML = emptyHtml();
+  } else {
+    box.innerHTML = items.map(p => cardHtml(p, schedList)).join('');
+  }
+
+  const sb = $('#showFemale'); if (sb) sb.onclick = () => { S.maleOnly = false; syncFilters(); renderList(); saveView(); };
+  const li = $('#lvInfo'); if (li) li.onclick = showLegend;
+  const cs = $('#clearSchedHint'); if (cs) cs.onclick = () => { S.freeOnly = false; syncFilters(); renderList(); saveView(); };
+}
+
+function emptyHtml() {
+  if (S.region === '용인') {
+    return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>용인은 1365 포털(모집중·청소년) 공고를 브라우저로 직접 받아 와 합쳐 두었습니다.<br>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.</div>`;
+  }
+  if (S.region === '성남') {
+    return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.</div>`;
+  }
+  return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>지금은 이 기간에 모집 중인 공고가 없습니다.<br>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.</div>`;
+}
+
+function prefetchDeadlines() {
+  if (S._pf) return;
+  S._pf = true;
+  const need = S.all
+    .filter(p => p.s === '두볼' && !p.rt)
+    .sort((a, b) => String(a.d || '').localeCompare(String(b.d || '')))
+    .slice(0, 6)
+    .map(p => p.id);
+  if (!need.length) return;
+  fetch('api/details?ids=' + encodeURIComponent(need.join(',')))
+    .then(r => r.json())
+    .then(d => {
+      const got = d.details || {};
+      let hit = 0;
+      Object.keys(got).forEach(id => {
+        S.details[id] = got[id];
+        S.all.forEach(p => {
+          if (p.id === id && got[id] && got[id].rt && !p.rt) { p.rt = got[id].rt; p.rf = got[id].rf || p.rf; hit++; }
+        });
+      });
+      if (hit) renderList();
+    })
+    .catch(() => {});
+}
+
+function syncFilters() {
+  $$('#regionChips .chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.r === S.region)));
+  $$('#periodSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.p === S.period)));
+  $('#maleTgl').setAttribute('aria-pressed', String(S.maleOnly));
+  $('#maleTgl .box').textContent = S.maleOnly ? '✓' : '';
+  $('#freeTgl').setAttribute('aria-pressed', String(S.freeOnly));
+  $('#freeTgl .box').textContent = S.freeOnly ? '✓' : '';
+  $('#sortSel').value = S.sort;
+}
+
+/* ======================================================= 일정 탭 */
+function renderSched() {
+  const list = scheds().sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  $('#schedCount').textContent = list.length ? `· ${list.length}개` : '';
+  const box = $('#schedList');
+  if (!list.length) {
+    box.innerHTML = '<div class="empty" style="padding:16px 4px"><b>아직 넣은 일정이 없습니다</b>학교 시간처럼 매주 반복되는 일정부터 넣어 보세요.</div>';
+  } else {
+    box.innerHTML = list.map(s => {
+      const when = s.t === 'date'
+        ? `${md(s.date)}${mdow(s.date)} ${s.s}–${s.e}`
+        : `${(s.dw || []).map(d => DOWS[d]).join('·')} ${s.s}–${s.e}`;
+      return `<div class="srow">
+        <div class="si"><div class="st">${esc(s.n || (s.t === 'date' ? '특정 일정' : '반복 일정'))}</div>
+        <div class="sd">${esc(when)}</div></div>
+        <button class="xbtn" data-del="${esc(s.k)}" aria-label="삭제">✕</button>
+      </div>`;
+    }).join('');
+  }
+  $$('#schedList [data-del]').forEach(b => b.onclick = () => {
+    LSK.del(b.dataset.del); renderSched(); renderList(); saveView(); toast('일정을 지웠습니다');
+  });
+}
+
+function addSched() {
+  const s = $('#schedStart').value || '09:00';
+  const e = $('#schedEnd').value || '12:00';
+  const name = $('#schedName').value.trim();
+  let o;
+  if (S.schedType === 'dow') {
+    if (!S.dowPick.length) { toast('요일을 골라 주세요'); return; }
+    o = { t: 'dow', dw: S.dowPick.slice(), s, e, n: name };
+  } else {
+    const dt = $('#schedDate').value;
+    if (!dt) { toast('날짜를 골라 주세요'); return; }
+    o = { t: 'date', date: dt, s, e, n: name };
+  }
+  o.k = 'sched:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  o.ts = Date.now();
+  LSK.set(o.k, o);
+  renderSched(); renderList(); saveView();
+  $('#schedName').value = '';
+  toast('일정을 넣었습니다');
+}
+
+function initSchedForm() {
+  $('#dowPick').innerHTML = DOWS.map((d, i) =>
+    `<button class="dow ${i === 5 ? 'sat' : ''} ${i === 6 ? 'sun' : ''}" data-d="${i}" aria-pressed="${S.dowPick.indexOf(i) >= 0}">${d}</button>`
+  ).join('');
+  $$('#dowPick .dow').forEach(b => b.onclick = () => {
+    const i = +b.dataset.d;
+    const k = S.dowPick.indexOf(i);
+    if (k >= 0) S.dowPick.splice(k, 1); else S.dowPick.push(i);
+    b.setAttribute('aria-pressed', String(S.dowPick.indexOf(i) >= 0));
+  });
+  $$('#schedType button').forEach(b => b.onclick = () => {
+    S.schedType = b.dataset.t;
+    $$('#schedType button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === S.schedType)));
+    $('#dowField').hidden = S.schedType !== 'dow';
+    $('#dateField').hidden = S.schedType !== 'date';
+  });
+  $('#addSched').onclick = addSched;
+  $$('.presets button').forEach(b => b.onclick = () => {
+    if (b.dataset.pre === 'school') {
+      S.schedType = 'dow'; S.dowPick = [0,1,2,3,4];
+      $('#schedStart').value = '08:30'; $('#schedEnd').value = '16:30'; $('#schedName').value = '학교';
+      $$('#schedType button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === 'dow')));
+      $('#dowField').hidden = false; $('#dateField').hidden = true;
+      $$('#dowPick .dow').forEach(x => x.setAttribute('aria-pressed', String(S.dowPick.indexOf(+x.dataset.d) >= 0)));
+      addSched();
+    } else {
+      S.schedType = 'date';
+      $$('#schedType button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === 'date')));
+      $('#dowField').hidden = true; $('#dateField').hidden = false;
+      $('#schedStart').value = '10:00'; $('#schedEnd').value = '13:00'; $('#schedName').value = '학원';
+      const nxt = new Date();
+      const cur = (nxt.getDay() + 6) % 7;
+      const add = (5 - cur + 7) % 7 || 7;
+      nxt.setDate(nxt.getDate() + add);
+      $('#schedDate').value = iso(nxt);
+      addSched();
+    }
+  });
+  $('#schedDate').value = $('#schedDate').value || iso(today());
+}
+
+/* ======================================================= 찜 탭 */
+function ddayBox(f) {
+  const d = daysTo(f.rt);
+  if (d == null) return '<div class="dday pass">—<small>마감일</small></div>';
+  if (d < 0) return '<div class="dday pass">마감<small>지남</small></div>';
+  if (d === 0) return '<div class="dday">D-DAY<small>오늘 마감</small></div>';
+  return `<div class="dday">D-${d}<small>${md(f.rt)} 마감</small></div>`;
+}
+
+function stepsHtml(f) {
+  if (f.s === '두볼') {
+    return `<div class="steps"><b>신청 방법 · 두볼</b>
+      <ol><li>youth.go.kr 접속 → 로그인(학생 본인 명의)</li>
+      <li>청소년활동 → <b>청소년자원봉사 Dovol</b> → 봉사활동 찾기</li>
+      <li>활동명으로 검색해 공고를 열고 <b>[활동 신청]</b></li>
+      <li>마이페이지 → 봉사활동 관리에서 신청내역·계획서 출력</li></ol>
+      <div style="margin-top:6px">1인당 3개까지 신청 · 3회 불참 시 3개월 제한</div></div>`;
+  }
+  return `<div class="steps"><b>신청 방법 · 1365 자원봉사포털</b>
+    <ol><li>1365.go.kr 접속 → 로그인</li>
+    <li>봉사참여 → <b>봉사신청</b> → 공고 선택</li>
+    <li>신청 후 기관 <b>승인</b> 확인 (승인 뒤 활동 가능)</li>
+    <li>활동 1~2주 뒤 [나의 자원봉사]에서 확인서 발급 / NEIS 전송</li></ol>
+    <div style="margin-top:6px">승인 전 활동처로 확인 전화를 한 번 하는 편이 안전합니다.</div></div>`;
+}
+
+function favCard(f) {
+  const d = daysTo(f.rt);
+  const urgent = d != null && d >= 0 && d <= 3;
+  const dtl = S.details[f.id] || {};
+  const prep = dtl.prep || f.prep || '';
+  const note = dtl.note || f.note || '';
+  const when = (f.d2 && f.d2 !== f.d) ? `${md(f.d)}${mdow(f.d)} ~ ${md(f.d2)}${mdow(f.d2)} (기간 활동)`
+    : f.d ? `${md(f.d)}${mdow(f.d)}${f.st ? ' ' + f.st + '–' + f.en : ''}${f.h ? ' · ' + f.h + '시간' : ''}` : '활동일 미정';
+  const recruit = f.rt ? `${f.rf ? md(f.rf) + ' ~ ' : ''}${md(f.rt)} 마감` : '마감일 확인 필요';
+  const cancel = dtl.cancel ? `<div><dt>취소</dt><dd>${esc(dtl.cancel)}</dd></div>` : '';
+  return `<article class="fav ${urgent ? 'urgent' : ''}">
+    <div class="fhead">
+      <h3>${esc(f.t)}</h3>
+      ${ddayBox(f)}
+    </div>
+    <p class="fmeta"><b>${esc(f.o || '')}</b> · ${esc(f.r)} · ${esc(f.s)}</p>
+    <dl class="facts">
+      <div><dt>활동</dt><dd>${esc(when)}</dd></div>
+      <div><dt>모집</dt><dd>${esc(recruit)}</dd></div>
+      ${f.p ? `<div><dt>장소</dt><dd>${esc(f.p)}</dd></div>` : ''}
+      ${prep ? `<div><dt>준비물</dt><dd>${esc(prep)}</dd></div>` : ''}
+      ${note ? `<div><dt>안내</dt><dd>${esc(note.slice(0, 220))}${note.length > 220 ? '…' : ''}</dd></div>` : ''}
+      ${cancel}
+    </dl>
+    ${stepsHtml(f)}
+    <div class="actions">
+      <a class="btn sm" href="${esc(ruleOf(f))}" target="_blank" rel="noopener">원문 신청 페이지</a>
+      <button class="btn sm ghost" data-unfav="${esc(f.id)}">찜 해제</button>
+    </div>
+  </article>`;
+}
+
+function renderFav() {
+  const list = favs().sort((a, b) => {
+    const x = daysTo(a.rt), y = daysTo(b.rt);
+    return (x == null ? 9999 : x) - (y == null ? 9999 : y);
+  });
+  const box = $('#favList');
+  const cnt = list.length;
+  $('#favCnt').hidden = !cnt; $('#favCnt').textContent = cnt;
+  if (!cnt) {
+    box.innerHTML = `<div class="empty"><b>아직 찜한 봉사가 없습니다</b>찾기 탭에서 카드를 눌러 <b>1차 선택</b>을 하면<br>마감일과 신청 방법을 여기서 한 번에 봅니다.</div>`;
+    return;
+  }
+  box.innerHTML = list.map(favCard).join('');
+  $$('#favList [data-unfav]').forEach(b => b.onclick = () => {
+    LSK.del('fav:' + b.dataset.unfav);
+    renderFav(); renderList(); toast('찜을 해제했습니다');
+  });
+  const missing = list.filter(f => !f.rt).map(f => f.id);
+  if (missing.length) fetchDetails(missing.slice(0, 8));
+}
+
+function fetchDetails(ids) {
+  const need = ids.filter(id => !S.details[id]);
+  if (!need.length) return;
+  fetch('api/details?ids=' + encodeURIComponent(need.join(',')))
+    .then(r => r.json())
+    .then(d => {
+      const got = d.details || {};
+      let changed = false;
+      Object.keys(got).forEach(id => {
+        S.details[id] = got[id];
+        const f = LSK.get('fav:' + id);
+        if (f && got[id] && got[id].rt && !f.rt) {
+          f.rt = got[id].rt; f.rf = got[id].rf; f.prep = got[id].prep || f.prep; f.note = got[id].note || f.note;
+          LSK.set('fav:' + id, f); changed = true;
+        }
+      });
+      renderFav();
+      if (changed) renderList();
+      if (S.openId && got[S.openId]) fillDetail(got[S.openId]);
+    })
+    .catch(() => {});
+}
+
+function addFav(p) {
+  const f = { id: p.id, t: p.t, o: p.o, r: p.r, s: p.s, d: p.d, d2: p.d2, st: p.st, en: p.en,
+              h: p.h, rt: p.rt || null, rf: p.rf || null, p: p.p, lv: p.lv, ts: Date.now() };
+  LSK.set('fav:' + p.id, f);
+  renderFav();
+  fetchDetails([p.id]);
+}
+function isFav(id) { return !!LSK.get('fav:' + id); }
+
+/* ======================================================= 상세 시트 */
+function openSheet(p) {
+  S.openId = p.id;
+  const cf = conflictOf(p, scheds());
+  const d = daysTo(p.rt);
+  const lv = p.lv || 2;
+  const male = p.m === 1 ? '<span class="b ok">남학생 가능</span>'
+    : p.m === 0 ? '<span class="b no">여학생 전용</span>' : '<span class="b">성별 확인 필요</span>';
+  const when = (p.d2 && p.d2 !== p.d) ? `${p.d} ~ ${p.d2}` : (p.d || '미정') + (p.st ? ` ${p.st}–${p.en}` : '');
+  const recruit = p.rt ? `${p.rf ? p.rf + ' ~ ' : ''}${p.rt} (${d < 0 ? '마감' : d === 0 ? '오늘 마감' : 'D-' + d + ' 남음'})` : '원문 공고에서 확인';
+  const body = $('#sheetBody');
+  body.innerHTML = `
+    <div class="stop">
+      <h2>${esc(p.t)}</h2>
+      <button class="close" id="sheetClose" aria-label="닫기">✕</button>
+    </div>
+    <p class="org2">${esc(p.o || '')} · ${esc(p.r)} · ${esc(p.s)}</p>
+    <div class="badges">${male}<span class="b lv l${lv}"><i class="on"></i><i class="${lv>=2?'on':''}"></i><i class="${lv>=3?'on':''}"></i>${lvName(lv)}</span>
+      ${p.w ? '<span class="b">주말</span>' : ''}${p.v ? '<span class="b">방학</span>' : ''}
+      ${cf === 'yes' ? '<span class="b no">내 일정과 겹침</span>' : cf === 'maybe' ? '<span class="b warn">겹칠 수 있음</span>' : ''}</div>
+    <div class="kv">
+      <div><dt>활동일</dt><dd>${esc(when)}</dd></div>
+      <div><dt>모집</dt><dd>${esc(recruit)}</dd></div>
+      ${p.c != null ? `<div><dt>인원</dt><dd>모집 ${esc(p.c)}${p.a != null ? ' · 신청 ' + esc(p.a) : ''}</dd></div>` : ''}
+      ${p.p ? `<div><dt>장소</dt><dd>${esc(p.p)}</dd></div>` : ''}
+      ${p.cat ? `<div><dt>분야</dt><dd>${esc(p.cat)}</dd></div>` : ''}
+    </div>
+    <div id="dtlBox"></div>
+    <div class="cta">
+      <button class="btn" id="favBtn">${isFav(p.id) ? '찜 해제' : '1차 선택 (찜)'}</button>
+    </div>
+    <a class="btn ghost" style="display:flex;margin-top:8px" href="${esc(ruleOf(p))}" target="_blank" rel="noopener">원문 신청 페이지 열기</a>
+    <a class="plink" href="https://www.youth.go.kr/youth/dvl/ey/vlntwkAct/vlntwkActRcritLstForm.yt?curMenuSn=434" target="_blank" rel="noopener">두볼 봉사활동 찾기 목록 열기</a>
+  `;
+  $('#sheetClose').onclick = closeSheet;
+  $('#favBtn').onclick = () => {
+    if (isFav(p.id)) { LSK.del('fav:' + p.id); toast('찜을 해제했습니다'); }
+    else { addFav(p); toast('1차 선택으로 저장했습니다'); }
+    renderFav(); renderList();
+    $('#favBtn').textContent = isFav(p.id) ? '찜 해제' : '1차 선택 (찜)';
+  };
+  // 상세(준비물·신청기간) 채우기
+  const known = S.details[p.id];
+  if (known) fillDetail(known); else fetchDetails([p.id]);
+  LSK.set('pick:last', { id: p.id, t: p.t, d: p.d, s: p.s, o: p.o, ts: Date.now() });
+  $('#veil').classList.add('on');
+  $('#sheet').classList.add('on');
+  document.body.style.overflow = 'hidden';
+}
+
+function fillDetail(dt) {
+  const box = $('#dtlBox');
+  if (!box) return;
+  const rows = [];
+  if (dt.rt) rows.push(`<div><dt>모집기간</dt><dd>${esc((dt.rf ? dt.rf + ' ~ ' : '') + dt.rt)}</dd></div>`);
+  if (dt.cancel) rows.push(`<div><dt>취소기간</dt><dd>${esc(dt.cancel)}</dd></div>`);
+  if (dt.mode) rows.push(`<div><dt>방식</dt><dd>${esc(dt.mode)}</dd></div>`);
+  if (dt.org) rows.push(`<div><dt>터전</dt><dd>${esc(dt.org)}</dd></div>`);
+  if (dt.addr) rows.push(`<div><dt>주소</dt><dd>${esc(dt.addr)}</dd></div>`);
+  if (dt.tel) rows.push(`<div><dt>연락</dt><dd>${esc(dt.tel)}</dd></div>`);
+  let html = '';
+  if (rows.length) html += `<div class="kv" style="margin-top:2px">${rows.join('')}</div>`;
+  if (dt.prep) html += `<h4>준비물</h4><div class="box">${esc(dt.prep)}</div>`;
+  if (dt.summary) html += `<h4>활동 내용</h4><div class="box">${esc(dt.summary)}</div>`;
+  if (dt.note) html += `<h4>참고사항</h4><div class="box">${esc(dt.note)}</div>`;
+  if (!html) html = '<p style="font-size:12px;color:var(--ink3);margin-top:10px">상세 안내를 불러오지 못했습니다. 원문 페이지에서 확인하세요.</p>';
+  box.innerHTML = html;
+}
+
+function closeSheet() {
+  S.openId = null;
+  $('#veil').classList.remove('on');
+  $('#sheet').classList.remove('on');
+  document.body.style.overflow = '';
+}
+
+function showLegend() {
+  $('#sheetBody').innerHTML = `
+    <div class="stop"><h2>난이도 기준</h2><button class="close" id="sheetClose" aria-label="닫기">✕</button></div>
+    <p class="org2">공고 제목·활동 내용·분야 키워드로 매긴 참고 등급입니다.</p>
+    <div class="legend" style="margin-top:12px">
+      <div class="lg"><div class="sw l1"></div><div><b>하 · 쉬움</b><br>실내에서 앉아 하는 손일 중심 — 도서 정리, 접수·안내, 만들기, 캠페인, 비대면 활동.</div></div>
+      <div class="lg"><div class="sw"></div><div><b>중 · 보통</b><br>서서 하는 시설·행사 보조, 배식·분류, 헌혈 안내처럼 2~4시간 서서 움직이는 활동.</div></div>
+      <div class="lg"><div class="sw l3"></div><div><b>상 · 체력·전문</b><br>야외 환경정화·플로깅·텃밭·운반 같은 체력 활동, 또는 학습지도·의료·공연처럼 기술이 필요한 활동.</div></div>
+    </div>
+    <div class="box" style="margin-top:14px">기관이 공고에 적어 둔 표현을 기준으로 자동 분류합니다. 실제 체력 부담은 기관에 문의해 확인하는 편이 정확합니다.</div>`;
+  $('#sheetClose').onclick = closeSheet;
+  $('#veil').classList.add('on');
+  $('#sheet').classList.add('on');
+  document.body.style.overflow = 'hidden';
+}
+
+/* ======================================================= 탭 */
+function setTab(t) {
+  S.tab = t;
+  ['find', 'sched', 'fav'].forEach(k => {
+    $('#view-' + k).hidden = (k !== t);
+  });
+  $$('.tabbar button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+  if (t === 'fav') renderFav();
+  if (t === 'sched') renderSched();
+  saveView();
+  window.scrollTo({ top: 0 });
+}
+
+/* ======================================================= 데이터 */
+function renderHeader(meta) {
+  const c = meta.counts || {};
+  const src = meta.sources || [];
+  const p1365 = meta.portal1365 || {};
+  const total = c.total || S.all.length;
+  $('#statline').innerHTML =
+    `<span>모집 중 <b>${total}</b>건</span>` +
+    `<span>성남 <b>${c['성남'] || 0}</b></span>` +
+    `<span>서울 <b>${c['서울'] || 0}</b></span>` +
+    `<span>용인 <b>${c['용인'] || 0}</b></span>` +
+    (c['전국'] ? `<span>전국 <b>${c['전국']}</b></span>` : '');
+  const dots = src.map(s =>
+    `<span><span class="dot ${s.ok ? 'on' : 'off'}"></span>${esc(s.name)} ${s.ok ? '<b>' + s.n + '</b>건' : '응답 없음'}</span>`
+  ).join(' ');
+  const when = meta.fetched_at ? meta.fetched_at.replace('T', ' ').slice(5, 16) : '';
+  $('#srcnote').innerHTML = dots +
+    (when ? ` · ${esc(when)} 기준` : '') +
+    (p1365 && p1365.note ? `<br>${esc(p1365.note)}` : '');
+  $('#foot').innerHTML = `자료: 두볼(e청소년 청소년자원봉사) 봉사활동 모집 목록 · 성남시자원봉사센터 공고 · 1365 자원봉사포털(용인·성남·서울, 모집중·청소년) 브라우저 동기화분.<br>
+    두볼·성남센터는 30분마다, 1365 포털분은 동기화한 시점 기준입니다. 신청·마감 여부는 원문 공고가 기준입니다.` + (meta.stale ? '<br><b>지금은 저장해 둔 이전 목록을 보여 주고 있습니다.</b>' : '');
+}
+
+function loadPrograms() {
+  fetch('api/programs', { headers: { Accept: 'application/json' } })
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+    .then(d => {
+      S.all = d.programs || [];
+      S.meta = Object.assign({}, S.meta, {
+        counts: d.counts || {},
+        fetched_at: d.fetched_at || S.meta.fetched_at,
+        errors: d.errors || [],
+        stale: !!d.stale,
+      });
+      renderHeader(S.meta);
+      renderChips(); renderList(); renderFav();
+      prefetchDeadlines();
+    })
+    .catch(() => {
+      $('#list').innerHTML = '<div class="empty"><b>목록을 불러오지 못했습니다</b>잠시 뒤 다시 열어 주세요.<br>공고 원문은 두볼(youth.go.kr)·1365.go.kr 에서 바로 확인할 수 있습니다.</div>';
+    });
+}
+
+/* ======================================================= 시작 데이터
+   피클 미니앱에서는 window.initialData 가 채워져 있지만,
+   일반 웹 브라우저에서는 비어 있으므로 api/load 로 메타데이터를 먼저 받아 온다. */
+function applyMeta(m) {
+  if (!m) return;
+  initial = Object.assign({}, initial, m);
+  S.meta = {
+    counts: m.counts || {}, sources: m.sources || [], p1365: m.p1365 || {},
+    portal1365: m.portal1365 || {}, fetched_at: m.fetched_at || null,
+    stale: !!m.stale, errors: m.errors || [],
+  };
+  renderHeader(S.meta);
+  renderChips();
+  syncFilters();
+}
+
+function hasInitial() {
+  return !!(initial && typeof initial === 'object' && initial.counts && Object.keys(initial.counts).length);
+}
+
+function bootstrapData() {
+  if (hasInitial()) { applyMeta(initial); loadPrograms(); return; }
+  $('#list').innerHTML = '<div class="empty"><b>목록을 불러오는 중입니다</b>두볼·성남센터·1365 공고를 모으는 데 몇 초 걸릴 수 있습니다.</div>';
+  fetch('api/load', { headers: { Accept: 'application/json' } })
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+    .then(m => { applyMeta(m); loadPrograms(); })
+    .catch(() => { loadPrograms(); });   // 메타를 못 받아도 목록은 그대로 시도한다
+}
+
+/* ======================================================= 시작 */
+function bind() {
+  $('#regionChips').addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    S.region = b.dataset.r; syncFilters(); renderList(); saveView();
+  });
+  $('#periodSeg').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    S.period = b.dataset.p; syncFilters(); renderList(); saveView();
+  });
+  $('#maleTgl').onclick = () => { S.maleOnly = !S.maleOnly; syncFilters(); renderList(); saveView(); };
+  $('#freeTgl').onclick = () => {
+    S.freeOnly = !S.freeOnly; syncFilters(); renderList(); saveView();
+    if (S.freeOnly && !scheds().length) { setTab('sched'); toast('먼저 내 일정을 넣어 주세요'); }
+  };
+  $('#sortSel').onchange = e => { S.sort = e.target.value; renderList(); saveView(); };
+  $('#list').addEventListener('click', e => {
+    const c = e.target.closest('.card'); if (!c) return;
+    const p = S.all.find(x => x.id === c.dataset.id); if (p) openSheet(p);
+  });
+  $('#list').addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const c = e.target.closest('.card'); if (!c) return;
+    e.preventDefault();
+    const p = S.all.find(x => x.id === c.dataset.id); if (p) openSheet(p);
+  });
+  $$('.tabbar button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+  $('#veil').onclick = closeSheet;
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+}
+
+(function boot() {
+  bind();
+  initSchedForm();
+  if (hasInitial()) applyMeta(initial);
+  else S.meta = { counts: {}, sources: [] };
+  syncFilters();
+  setTab(S.tab || 'find');
+  renderChips();
+  renderFav();
+  renderSched();
+  bootstrapData();
+})();
+</script>
+</body>
+</html>

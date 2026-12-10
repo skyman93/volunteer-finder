@@ -1,0 +1,875 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""청소년 봉사 찾기 — 백엔드 (Vercel Python Serverless 진입점)
+
+Vercel에서는 프로젝트 디렉토리가 읽기 전용이고 /tmp 만 쓸 수 있으므로
+SQLite 목록 캐시는 /tmp/volunteer-cache.db 에 저장한다(웜 인스턴스 안에서만 유지).
+1365_snapshot.json / data_1365.py 는 배포 번들에 포함된 이 폴더(api/)에서 읽는다.
+
+공개 목록을 실제로 긁어와 30분 캐시로 제공한다.
+  * 두볼(e청소년 청소년자원봉사) 봉사활동 모집 목록 — youth.go.kr
+  * 성남시자원봉사센터 '신청하기' 목록 (1365 자원봉사포털 연계 공고) — volunteer.seongnam.go.kr
+1365.go.kr 본사는 이 백엔드가 돌아가는 네트워크에서 TCP 연결이 막혀 있다(연결 타임아웃).
+그래서 1365 포털 공고(용인·성남·서울, 모집중·청소년)는 브라우저로 직접 받아
+같은 폴더의 1365_snapshot.json 에 저장해 두고, 이 파일을 위 두 목록과 병합한다.
+"""
+
+import os
+import re
+import json
+import time
+import sqlite3
+import datetime
+import threading
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, wait
+
+import requests
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+# ---------------------------------------------------------------- 기본 설정
+KST = datetime.timezone(datetime.timedelta(hours=9))
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _writable_dir(candidates):
+    """쓸 수 있는 첫 디렉토리. Vercel 은 프로젝트 폴더가 읽기 전용이라 늘 /tmp 로 떨어진다."""
+    for d in candidates:
+        if not d:
+            continue
+        try:
+            os.makedirs(d, exist_ok=True)
+            probe = os.path.join(d, ".write-probe")
+            with open(probe, "w") as f:
+                f.write("ok")
+            os.remove(probe)
+            return d
+        except Exception:
+            continue
+    return "/tmp"
+
+
+DATA_DIR = _writable_dir([os.environ.get("DATA_DIR"),
+                          "/tmp" if os.environ.get("VERCEL") else None,
+                          HERE])
+DB_PATH = os.path.join(DATA_DIR, "volunteer-cache.db")
+
+LIST_TTL = 30 * 60          # 목록 캐시 30분
+DETAIL_TTL = 6 * 60 * 60    # 상세 캐시 6시간
+SCRAPE_BUDGET = 6.8         # 한 요청에 쓸 스크래핑 예산(초). 백엔드 요청 제한은 10초.
+TIMEOUT = 12
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+HEADERS = {"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"}
+
+DOVOL_BASE = "https://www.youth.go.kr/youth/dvl/ey/vlntwkAct/"
+DOVOL_LIST = DOVOL_BASE + "vlntwkActRcritLstForm.yt"
+DOVOL_DTL = DOVOL_BASE + "vlntwkActRcritDtl.yt"
+DOVOL_FORM = DOVOL_LIST + "?curMenuSn=434"
+SN_BASE = "https://volunteer.seongnam.go.kr/main.php"
+
+# 1365 자원봉사포털(브라우저 동기화 스냅샷)
+SNAP1365_FILE = "1365_snapshot.json"
+SNAP1365_URL = ("https://www.1365.go.kr/vols/1572247904127/partcptn/timeCptn.do"
+                "?type=show&progrmRegistNo=")
+
+_DB_LOCK = threading.Lock()
+
+
+# ---------------------------------------------------------------- 캐시(sqlite)
+def _db():
+    global DB_PATH
+    try:
+        con = sqlite3.connect(DB_PATH, timeout=8)
+    except Exception:
+        DB_PATH = os.path.join("/tmp", "volunteer-cache.db")
+        con = sqlite3.connect(DB_PATH, timeout=8)
+    con.execute("CREATE TABLE IF NOT EXISTS cache (k TEXT PRIMARY KEY, ts REAL, v TEXT)")
+    return con
+
+
+def cache_get(key, ttl):
+    try:
+        with _DB_LOCK:
+            con = _db()
+            row = con.execute("SELECT ts, v FROM cache WHERE k=?", (key,)).fetchone()
+            con.close()
+        if not row:
+            return None
+        ts, v = row
+        if ttl is not None and time.time() - ts > ttl:
+            return None
+        return json.loads(v)
+    except Exception:
+        return None
+
+
+def cache_peek(key):
+    """TTL과 상관없이 마지막으로 저장된 값(장애 시 폴백)."""
+    try:
+        with _DB_LOCK:
+            con = _db()
+            row = con.execute("SELECT ts, v FROM cache WHERE k=?", (key,)).fetchone()
+            con.close()
+        if not row:
+            return None, None
+        return json.loads(row[1]), row[0]
+    except Exception:
+        return None, None
+
+
+def cache_set(key, obj):
+    try:
+        with _DB_LOCK:
+            con = _db()
+            con.execute("INSERT OR REPLACE INTO cache (k, ts, v) VALUES (?,?,?)",
+                        (key, time.time(), json.dumps(obj, ensure_ascii=False)))
+            con.commit()
+            con.close()
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- 공통 유틸
+def today_kst():
+    return datetime.datetime.now(KST).date()
+
+
+def clean(s):
+    if not s:
+        return ""
+    s = re.sub(r"<br\s*/?>", " ", s)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&#39;", "'")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def get(url, params=None, session=None, timeout=TIMEOUT):
+    s = session or requests
+    r = s.get(url, params=params, headers=HEADERS, timeout=timeout)
+    r.raise_for_status()
+    r.encoding = "utf-8"
+    return r.text
+
+
+def parse_range(text):
+    """'2026-12-11 ~ 2026-12-20' -> ('2026-12-11', '2026-12-20')"""
+    m = re.findall(r"(\d{4}-\d{2}-\d{2})", text or "")
+    if not m:
+        return None, None
+    return m[0], (m[1] if len(m) > 1 else m[0])
+
+
+def dows_between(a, b, cap=70):
+    """기간에 포함된 요일(0=월 … 6=일). 기간이 길면 cap일까지만."""
+    try:
+        d0 = datetime.date.fromisoformat(a)
+        d1 = datetime.date.fromisoformat(b)
+    except Exception:
+        return []
+    if d1 < d0:
+        d0, d1 = d1, d0
+    out = set()
+    d = d0
+    n = 0
+    while d <= d1 and n < cap:
+        out.add(d.weekday())
+        d += datetime.timedelta(days=1)
+        n += 1
+    return sorted(out)
+
+
+def is_vacation(iso):
+    """방학 기간(12월 중순~2월말, 7~8월) 여부."""
+    try:
+        d = datetime.date.fromisoformat(iso)
+    except Exception:
+        return False
+    if d.month in (7, 8):
+        return True
+    if d.month == 12 and d.day >= 15:
+        return True
+    if d.month in (1, 2):
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- 난이도 판정
+HARD_WORDS = ["환경정화", "플로깅", "쓰레기", "줍기", "텃밭", "농촌", "농사", "벽화", "목공", "철거",
+              "운반", "이사", "무거운", "야외", "등산", "산행", "보수", "수리", "단체활동", "봉사단",
+              "학습지도", "멘토링", "교과", "코딩", "프로그래밍", "번역", "통역", "진로", "상담",
+              "의료", "간호", "치료", "재활", "장애", "악기", "공연", "미술", "사진", "영상", "편집",
+              "디자인", "강연", "강사", "교육봉사", "캠프"]
+EASY_WORDS = ["도서관", "서가", "접수", "안내", "말벗", "만들기", "캠페인", "모니터링",
+              "비대면", "온라인", "서류", "사무", "분류", "포장", "책읽어", "그림책"]
+CAT_LV = {"헌혈봉사": 2, "노력봉사": 2, "환경봉사": 3, "재능봉사": 3, "문화봉사": 1,
+          "교육봉사": 3, "멘토링": 3, "행정보조": 1}
+
+
+def difficulty(title, body, cat):
+    text = (title or "") + " " + (body or "")
+    lv = CAT_LV.get(cat, 2)
+    reason = ""
+    for w in HARD_WORDS:
+        if w in text:
+            lv = 3
+            reason = w
+            break
+    if lv != 3:
+        for w in EASY_WORDS:
+            if w in text:
+                lv = 1
+                reason = w
+                break
+    return lv, reason
+
+
+# ---------------------------------------------------------------- 성별 판정
+FEMALE_ONLY = ["여학생 전용", "여학생만", "여학생", "여고생", "여자 청소년", "여자청소년",
+               "여성만", "여성 전용", "여성전용", "여성 참여자", "여성 대상", "여자만"]
+MALE_WORDS = ["남학생", "남고생", "남자 청소년", "남자청소년"]
+
+
+def male_ok(title, body, grades):
+    """1=남학생 가능, 0=남학생 불가(여성 전용), -1=확인 필요."""
+    text = (title or "") + " " + (body or "")
+    for w in FEMALE_ONLY:
+        if w in text:
+            return 0
+    if grades:
+        if "고등학교(남)" in grades:
+            return 1
+        if "고등학교" in grades and "고등학교(남)" not in grades:
+            return 0
+    for w in MALE_WORDS:
+        if w in text:
+            return 1
+    return -1
+
+
+# ---------------------------------------------------------------- 두볼
+def _dovol_session():
+    s = requests.Session()
+    s.headers.update(HEADERS)
+    html = get(DOVOL_FORM, session=s, timeout=20)
+    m = re.search(r'name="nas\.cmm\.token\.html\.TOKEN" value="([^"]+)"', html)
+    return s, (m.group(1) if m else "")
+
+
+def _dovol_query(args, token=""):
+    """(시도, 시군구, 터전검색어, 지역라벨) -> 프로그램 목록"""
+    ctprvn, signgu, grp, region = args
+    params = {
+        "curMenuSn": "434", "nas.cmm.token.html.TOKEN": token,
+        "page": "1", "rows": "100", "sort": "actDe", "order": "asc",
+        "dovolState": "1", "sActCtprvnCode": ctprvn, "sActSignguCode": signgu,
+        "sAcdmcrCode": "", "sActDateSeCode": "", "sActStartDate": "", "sActEndDate": "",
+        "sDetailcnCode": "", "sActTypeCode": "", "sFcltyGrpAt": "Y",
+        "sProgrmNm": "", "sGrpNm": grp,
+    }
+    for attempt in range(2):
+        try:
+            html = get(DOVOL_LIST, params=params, timeout=20)
+            items = _parse_dovol(html, region)
+            if items:
+                return items
+        except Exception:
+            pass
+    return []
+
+
+def _parse_dovol(html, region):
+    out = []
+    start = html.find('class="actlist-ul"')
+    if start < 0:
+        return out
+    body = html[start:]
+    for block in re.split(r"<li>\s*<div class=\"act-area-box\">", body)[1:]:
+        block = block.split("</li>")[0]
+        m_id = re.search(r"fnDtl\('(\d+)'\)", block)
+        if not m_id:
+            continue
+        pid = m_id.group(1)
+        title = ""
+        for m in re.finditer(r"fnDtl\('" + pid + r"'\);return false;\">(.*?)</a>", block, re.S):
+            t = clean(m.group(1))
+            if t:
+                title = t
+                break
+        if not title:
+            continue
+        m_area = re.search(r'<div class="act-area-name[^"]*">(.*?)</div>', block, re.S)
+        area = clean(m_area.group(1)) if m_area else ""
+        cat = ""
+        if " " in area:
+            parts = area.split(" ", 1)
+            area, cat = parts[0], parts[1]
+        if area == "전국":
+            reg = "전국"
+        else:
+            reg = region
+        m_h = re.search(r'act-area-time[^>]*>(\d+)\s*시간', block)
+        hours = int(m_h.group(1)) if m_h else None
+        m_org = re.search(r"\[터전\]</strong>\s*([^<]+)", block)
+        org = clean(m_org.group(1)) if m_org else ""
+        m_g = re.search(r"모집교급</strong>\s*:\s*([^<]+)", block)
+        grades = clean(m_g.group(1)) if m_g else ""
+        m_dt = re.search(r"활동일시</strong>\s*:\s*([^<]+)", block)
+        dtext = clean(m_dt.group(1)) if m_dt else ""
+        date = None
+        st = en = None
+        md = re.search(r"(\d{4}-\d{2}-\d{2})", dtext)
+        if md:
+            date = md.group(1)
+        mt = re.search(r"(\d{2}:\d{2})\s*~\s*(\d{2}:\d{2})", dtext)
+        if mt:
+            st, en = mt.group(1), mt.group(2)
+        m_pl = re.search(r"활동장소</strong>\s*:\s*([^<]+)", block)
+        place = clean(m_pl.group(1)) if m_pl else ""
+        m_cap = re.search(r"모집\s*:\s*(\d+)", block)
+        m_rem = re.search(r"잔여\s*:\s*(\d+)", block)
+        cap = int(m_cap.group(1)) if m_cap else None
+        remain = int(m_rem.group(1)) if m_rem else None
+
+        lv, lr = difficulty(title, place, cat)
+        m_ok = male_ok(title, place + " " + org, grades)
+        out.append({
+            "id": "d:" + pid, "s": "두볼", "r": reg, "t": title, "o": org, "p": place[:70],
+            "d": date, "st": st, "en": en, "h": hours, "m": m_ok,
+            "c": cap, "a": (cap - remain) if (cap is not None and remain is not None) else None,
+            "cat": cat, "lv": lv, "lr": lr,
+            "rt": None, "d2": None,
+        })
+    return out
+
+
+# ---------------------------------------------------------------- 성남시자원봉사센터(1365 연계)
+SN_ITEM = re.compile(
+    r'<dt><a href="(https://1365\.go\.kr[^"]+)"[^>]*><strong>(.*?)</strong>'
+    r'<span class="progress">(.*?)</span></a></dt>\s*<dd>\s*<ul>(.*?)</ul>', re.S)
+
+
+def _sn_page(n):
+    params = {
+        "menugrp": "020400", "master": "html", "act": "page", "numOfRows": "6",
+        "page": str(n), "keyword": "", "yngbgsPosblAt": "Y",
+        "noticeBgnde": "", "noticeEndde": "",
+    }
+    try:
+        return get(SN_BASE, params=params, timeout=15)
+    except Exception:
+        return ""
+
+
+def _parse_sn(html, region_hint="성남"):
+    out = []
+    for m in SN_ITEM.finditer(html):
+        url, title, status, rest = m.group(1), clean(m.group(2)), clean(m.group(3)), m.group(4)
+        if status != "모집중":
+            continue
+        cap = re.search(r"모집인원</b>\s*:\s*([^<]+)", rest)
+        applied = re.search(r"신청인원</span>\s*:\s*<strong>(\d+)", rest)
+        recruit = re.search(r"모집기간</strong>\s*:\s*([\d-]+ ~ [\d-]+)", rest)
+        period = re.search(r"봉사기간</strong>\s*:\s*([\d-]+ ~ [\d-]+)", rest)
+        org = re.search(r"모집기관</strong>\s*:\s*([^<]+)", rest)
+        addr = re.search(r"기관주소</strong>\s*:\s*([^<]+)", rest)
+        rf, rt = parse_range(recruit.group(1)) if recruit else (None, None)
+        d0, d1 = parse_range(period.group(1)) if period else (None, None)
+        org_n = clean(org.group(1)) if org else ""
+        addr_n = clean(addr.group(1)) if addr else ""
+        region = region_hint
+        if "용인" in addr_n:
+            region = "용인"
+        elif "서울" in addr_n:
+            region = "서울"
+        elif "성남" not in addr_n and "성남" not in org_n:
+            region = region_hint
+        pid = re.search(r"progrmRegistNo=(\d+)", url)
+        lv, lr = difficulty(title, org_n + " " + addr_n, "")
+        out.append({
+            "id": "s:" + (pid.group(1) if pid else str(abs(hash(url)) % 10 ** 9)),
+            "s": "1365", "r": region, "t": title, "o": org_n, "p": addr_n[:50],
+            "d": d0, "d2": d1, "st": None, "en": None, "h": None, "g": None,
+            "m": male_ok(title, org_n, None),
+            "c": cap.group(1).strip() if cap else None,
+            "a": int(applied.group(1)) if applied else None,
+            "cat": "", "lv": lv, "lr": lr, "rt": rt, "rf": rf,
+            "dw": dows_between(d0, d1) if d0 else [],
+        })
+    return out
+
+
+def scrape_seongnam(deadline):
+    first = _sn_page(1)
+    if not first:
+        raise RuntimeError("sn_page1")
+    total_m = re.search(r"총 <span>(\d+)</span>", first)
+    total = int(total_m.group(1)) if total_m else 0
+    pages = max(1, min(60, (total + 5) // 6))
+    items = _parse_sn(first)
+    need = [n for n in range(2, pages + 1)]
+    if need:
+        with ThreadPoolExecutor(max_workers=22) as ex:
+            futs = {ex.submit(_sn_page, n): n for n in need}
+            done, _ = wait(list(futs.keys()), timeout=max(1.0, deadline - time.time()))
+            for f in done:
+                try:
+                    items.extend(_parse_sn(f.result()))
+                except Exception:
+                    pass
+    # 중복 제거
+    seen, uniq = set(), []
+    for it in items:
+        if it["id"] in seen:
+            continue
+        seen.add(it["id"])
+        uniq.append(it)
+    return uniq, total
+
+
+def scrape_dovol(deadline):
+    tasks = [
+        ("020001", "", "", "서울"),
+        ("020008", "028019", "", "성남"),
+        ("020008", "028041", "", "용인"),
+    ]
+    out = []
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        futs = [ex.submit(_dovol_query, t, "") for t in tasks]
+        done, _ = wait(futs, timeout=max(1.0, deadline - time.time()))
+        for f in done:
+            try:
+                out.extend(f.result())
+            except Exception:
+                pass
+    seen, uniq = set(), []
+    for it in out:
+        if it["id"] in seen:
+            continue
+        seen.add(it["id"])
+        uniq.append(it)
+    return uniq
+
+
+def probe_1365():
+    key = "p1365:v1"
+    hit = cache_get(key, 6 * 3600)
+    if hit:
+        return hit
+    import socket
+    try:
+        s = socket.create_connection(("www.1365.go.kr", 443), timeout=1.5)
+        s.close()
+        out = {"ok": True, "note": "1365.go.kr 연결됨"}
+    except Exception as e:
+        out = {"ok": False,
+               "note": "1365.go.kr 본사가 이 백엔드 네트워크에서 막혀 있어(%s) 성남센터의 1365 연계 공고로 대체합니다." % type(e).__name__}
+    cache_set(key, out)
+    return out
+
+
+# ---------------------------------------------------------------- 1365 스냅샷(브라우저 동기화)
+def load_1365_snapshot():
+    """브라우저에서 직접 받아 저장한 1365 포털 목록. 없으면 빈 dict.
+
+    Vercel 에서는 api/ 폴더가 그대로 배포 번들에 실려 오므로 이 파일(__file__) 옆에서 읽고,
+    JSON 을 못 읽으면 같은 내용의 data_1365.SNAPSHOT(파이썬 모듈)을 쓴다.
+    """
+    for path in (os.path.join(HERE, SNAP1365_FILE),
+                 os.path.join(HERE, "..", SNAP1365_FILE),
+                 os.path.join(DATA_DIR, SNAP1365_FILE)):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            continue
+    for mod in ("data_1365", "api.data_1365"):
+        try:
+            return __import__(mod, fromlist=["SNAPSHOT"]).SNAPSHOT
+        except Exception:
+            continue
+    return {}
+
+
+def norm_title(s):
+    return re.sub(r"[^0-9a-z가-힣]", "", (s or "").lower())
+
+
+def snapshot_1365_items(snap):
+    """스냅샷 항목 -> 이 앱의 프로그램 dict."""
+    out = []
+    for it in (snap.get("items") or []):
+        pid = str(it.get("id") or "").strip()
+        title = it.get("t") or ""
+        if not pid or not title:
+            continue
+        d0, d1 = it.get("d"), it.get("d2") or it.get("d")
+        org = it.get("o") or ""
+        cat = it.get("cat") or ""
+        target = it.get("target") or ""
+        lv, lr = difficulty(title, org + " " + cat, "")
+        m = it.get("m")
+        try:
+            m = int(m)
+        except Exception:
+            m = male_ok(title, target)
+        dw = it.get("dw")
+        if not isinstance(dw, list):
+            dw = dows_between(d0, d1) if d0 else []
+        out.append({
+            "id": "p:" + pid, "s": "1365",
+            "r": it.get("r") or "", "g": it.get("g") or "",
+            "t": title, "o": org, "p": "",
+            "d": d0, "d2": d1,
+            "st": it.get("st"), "en": it.get("en"), "h": it.get("h"),
+            "m": m, "target": target,
+            "cat": cat, "mode": it.get("mode") or "",
+            "lv": lv, "lr": lr,
+            "rt": it.get("rt"), "rf": it.get("rf"),
+            "dw": dw, "c": None, "a": None,
+        })
+    return out
+
+
+def dedupe_1365(base, extra):
+    """제목·활동기간(·활동시간)이 겹치는 공고(성남센터 등)는 1365 쪽을 빼고 한 번만 보여 준다.
+
+    기존 목록에 활동시간이 없으면 제목·기간만으로 비교하고, 겹치는 항목에는
+    1365 스냅샷에서 확인한 정보(성별 가능 여부·활동시간·인정시간·분야)를 채워 넣는다."""
+    def k0(p):
+        return (norm_title(p.get("t")), p.get("d"), p.get("d2") or p.get("d"))
+
+    def kt(p):
+        return (p.get("st") or "", p.get("en") or "")
+
+    index = {}
+    for p in base:
+        index.setdefault(k0(p) + kt(p), p)
+        if not kt(p)[0]:
+            index.setdefault(k0(p), p)
+
+    out = []
+    for p in extra:
+        hit = index.get(k0(p) + kt(p)) or index.get(k0(p))
+        if hit is not None:
+            for f in ("st", "en", "h", "cat", "mode", "target", "g"):
+                if not hit.get(f) and p.get(f):
+                    hit[f] = p[f]
+            if hit.get("m") in (None, -1) and p.get("m") == 1:
+                hit["m"] = 1
+            continue
+        index.setdefault(k0(p) + kt(p), p)
+        out.append(p)
+    return out
+
+
+# ---------------------------------------------------------------- 목록 조립
+def build_list():
+    key = "list:v2"
+    cached = cache_get(key, LIST_TTL)
+    if cached:
+        return cached
+
+    deadline = time.time() + SCRAPE_BUDGET
+    dovol, sn, total_sn, errors = [], [], 0, []
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_sn = ex.submit(scrape_seongnam, deadline)
+        f_dv = ex.submit(scrape_dovol, deadline)
+        done, _ = wait([f_sn, f_dv], timeout=max(1.0, deadline - time.time()))
+        if f_dv in done:
+            try:
+                dovol = f_dv.result()
+            except Exception as e:
+                errors.append("dovol:%s" % type(e).__name__)
+        else:
+            errors.append("dovol:timeout")
+        if f_sn in done:
+            try:
+                sn, total_sn = f_sn.result()
+            except Exception as e:
+                errors.append("seongnam:%s" % type(e).__name__)
+        else:
+            errors.append("seongnam:timeout")
+
+    snap1365 = load_1365_snapshot()
+    raw1365 = snapshot_1365_items(snap1365)
+    merged1365 = dedupe_1365(dovol + sn, raw1365)
+    programs = dovol + sn + merged1365
+    today = today_kst()
+    keep = []
+    for p in programs:
+        last = p.get("d2") or p.get("d")
+        if last:
+            try:
+                if datetime.date.fromisoformat(last) < today - datetime.timedelta(days=1):
+                    continue
+            except Exception:
+                pass
+        keep.append(p)
+    programs = keep
+    prev, prev_ts = cache_peek(key)
+    if not programs and prev:
+        prev["stale"] = True
+        return prev
+
+    for p in programs:
+        try:
+            p["w"] = bool(p.get("d") and datetime.date.fromisoformat(p["d"]).weekday() >= 5)
+        except Exception:
+            p["w"] = False
+        p["v"] = is_vacation(p.get("d")) if p.get("d") else False
+        if p.get("d2") and p.get("dw"):
+            p["w"] = p["w"] or any(d >= 5 for d in p["dw"])
+            p["v"] = p["v"] or is_vacation(p["d2"])
+
+    programs.sort(key=lambda p: (p.get("rt") or "9999-99-99", p.get("d") or "9999-99-99"))
+    payload = {
+        "fetched_at": datetime.datetime.now(KST).isoformat(timespec="seconds"),
+        "counts": {
+            "성남": sum(1 for p in programs if p["r"] == "성남"),
+            "용인": sum(1 for p in programs if p["r"] == "용인"),
+            "서울": sum(1 for p in programs if p["r"] == "서울"),
+            "전국": sum(1 for p in programs if p["r"] == "전국"),
+            "total": len(programs),
+        },
+        "sources": [
+            {"name": "두볼(청소년자원봉사)", "ok": bool(dovol), "n": len(dovol),
+             "note": "youth.go.kr 봉사활동 모집 목록"},
+            {"name": "1365·성남센터", "ok": bool(sn), "n": len(sn),
+             "note": "volunteer.seongnam.go.kr 모집중 공고"},
+            {"name": "1365 포털(브라우저 동기화)", "ok": bool(merged1365), "n": len(merged1365),
+             "note": "1365.go.kr 모집중·청소년 공고 · 용인 5p·성남 3p·서울 3p"},
+        ],
+        "p1365": {
+            "count": len(merged1365),
+            "collected": len(raw1365),
+            "fetched_at": snap1365.get("fetched_at"),
+            "counts": snap1365.get("counts") or {},
+        },
+        "sn_total": total_sn,
+        "errors": errors,
+        "stale": False,
+        "programs": programs,
+    }
+    if programs:
+        cache_set(key, payload)
+    return payload
+
+
+# ---------------------------------------------------------------- 상세
+def _table_rows(html):
+    out = {}
+    for r in re.findall(r"<tr>(.*?)</tr>", html, re.S):
+        cells = re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", r, re.S)
+        if len(cells) < 2:
+            continue
+        lab = clean(cells[0])
+        vals = [clean(c) for c in cells[1:]]
+        if lab and lab not in out and len(lab) <= 24:
+            out[lab] = vals
+    return out
+
+
+def _detail_dovol(pid):
+    key = "dtl:v2:" + pid
+    hit = cache_get(key, DETAIL_TTL)
+    if hit:
+        return hit
+    try:
+        html = get(DOVOL_DTL, params={"curMenuSn": "434", "kProgrmSn": pid}, timeout=15)
+    except Exception:
+        return {}
+    rows = _table_rows(html)
+
+    def v(label, i=0, cap=600):
+        vals = rows.get(label) or []
+        if len(vals) <= i:
+            return ""
+        return vals[i].replace("&nbsp;", " ")[:cap]
+
+    out = {
+        "name": v("봉사활동명", 0, 160),
+        "realm": v("활동영역", 0, 120),
+        "mode": v("봉사활동 방식", 0, 20),
+        "place": v("활동장소", 0, 160),
+        "prep": v("준비물", 0, 400),
+        "material": v("봉사활동 안내자료", 0, 300),
+        "summary": v("활동 주요내용", 0, 400),
+        "desc": v("활동 상세내용", 0, 800),
+        "note": v("참고사항", 0, 800),
+        "addr": v("운영터전주소", 0, 200),
+        "tel": v("운영터전연락처", 0, 40),
+        "fee": v("참가비 여부", 0, 40),
+        "org": v("운영터전명", 0, 120),
+        "rt": None, "rf": None, "cancel": None, "hours": None, "act_time": None,
+    }
+    rng = rows.get("활동신청기간") or []
+    if rng:
+        a, b = parse_range(rng[0])
+        out["rf"], out["rt"] = a, b
+        if len(rng) >= 3 and "취소" in rng[1]:
+            c0, c1 = parse_range(rng[2])
+            if c0:
+                out["cancel"] = "%s ~ %s" % (c0, c1)
+    tv = rows.get("활동시간") or []
+    if tv:
+        out["act_time"] = tv[0]
+        if len(tv) >= 3:
+            out["hours"] = tv[2]
+    if out.get("rt") or out.get("prep"):
+        cache_set(key, out)
+    return out
+
+
+def _detail_sn(prog):
+    """1365 공고는 목록 정보로 안내하고, 원문은 1365 링크로 보낸다."""
+    return {
+        "rt": prog.get("rt"),
+        "cancel": None,
+        "prep": "활동처가 안내하는 준비물 확인 (1365 공고 상세 참고)",
+        "summary": "",
+        "desc": "",
+        "note": "1365 자원봉사포털 공고입니다. 신청·승인은 1365에서 이뤄지고, 승인 후 활동처로 연락이 갑니다.",
+        "addr": prog.get("p") or "",
+        "tel": "",
+        "fee": "",
+        "material": "",
+    }
+
+
+# ---------------------------------------------------------------- 라우트
+SLIM_KEYS = ("lr", "target", "mode", "g")
+SLIM_KEYS2 = SLIM_KEYS + ("p", "c", "a", "cat")
+
+
+def _compact(p):
+    out = {}
+    for k, v in p.items():
+        if v is None or v == "" or v == []:
+            continue
+        out[k] = v
+    return out
+
+
+@app.get("/api/load")
+def load():
+    data = build_list()
+    programs = data.get("programs", [])
+    p1365 = data.get("p1365") or {}
+    if p1365.get("count"):
+        when = (p1365.get("fetched_at") or "").replace("T", " ")[:16]
+        src = {"ok": True,
+               "note": ("1365.go.kr 모집중·청소년 공고를 브라우저로 직접 받아와 합쳤습니다 · 동기화 %s."
+                        % when)}
+    else:
+        src = probe_1365()
+    meta = {
+        "fetched_at": data.get("fetched_at"),
+        "counts": data.get("counts", {}),
+        "sources": data.get("sources", []),
+        "p1365": p1365,
+        "portal1365": src,
+        "stale": data.get("stale", False),
+        "errors": data.get("errors", []),
+        "male_ok": sum(1 for p in programs if p.get("m") == 1),
+        "weekend": sum(1 for p in programs if p.get("w")),
+        "vacation": sum(1 for p in programs if p.get("v")),
+    }
+    return jsonify(meta)
+
+
+@app.get("/api/programs")
+def programs():
+    data = build_list()
+    items = data.get("programs", [])
+    region = request.args.get("region") or "all"
+    if region in ("성남", "용인", "서울"):
+        items = [p for p in items if p["r"] == region or p["r"] == "전국"]
+    male = request.args.get("male")
+    if male == "1":
+        items = [p for p in items if p.get("m") != 0]
+    items = [_compact(p) for p in items]
+    body = {"programs": items, "fetched_at": data.get("fetched_at"),
+            "counts": data.get("counts", {}), "errors": data.get("errors", []),
+            "stale": data.get("stale", False)}
+    # 응답 한도(192KB)에 여유를 두고, 큰 날에는 군살을 빼서 내보낸다.
+    txt = json.dumps(body, ensure_ascii=False)
+    if len(txt.encode("utf-8")) > 160000:
+        body["programs"] = [{k: v for k, v in p.items() if k not in SLIM_KEYS} for p in items]
+        txt = json.dumps(body, ensure_ascii=False)
+    if len(txt.encode("utf-8")) > 180000:
+        body["programs"] = [{k: v for k, v in p.items() if k not in SLIM_KEYS2} for p in items]
+        txt = json.dumps(body, ensure_ascii=False)
+    return app.response_class(txt, mimetype="application/json; charset=utf-8")
+
+
+@app.get("/api/details")
+def details():
+    ids = [x for x in (request.args.get("ids") or "").split(",") if x][:8]
+    data = build_list()
+    index = {p["id"]: p for p in data.get("programs", [])}
+    out = {}
+
+    def work(pid):
+        prog = index.get(pid)
+        if pid.startswith("d:"):
+            return pid, _detail_dovol(pid[2:])
+        if prog:
+            return pid, _detail_sn(prog)
+        return pid, {}
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(work, pid) for pid in ids]
+        done, _ = wait(futs, timeout=7.5)
+        for f in done:
+            try:
+                k, v = f.result()
+                out[k] = v
+            except Exception:
+                pass
+    return jsonify(details=out)
+
+
+@app.get("/api/refresh")
+def refresh():
+    with _DB_LOCK:
+        con = _db()
+        con.execute("DELETE FROM cache WHERE k=?", ("list:v2",))
+        con.commit()
+        con.close()
+    data = build_list()
+    return jsonify(ok=True, fetched_at=data.get("fetched_at"), counts=data.get("counts", {}))
+
+
+@app.get("/api/health")
+def health():
+    return jsonify(ok=True, today=str(today_kst()))
+
+
+# ---------------------------------------------------------------- Vercel 진입점
+# Vercel 은 리라이트(/api/(.*) -> /api/index.py)를 거쳐 이 함수로 요청을 보낸다.
+# 런타임이 PATH_INFO 를 함수 경로로 바꿔 넘기는 경우에만 원래 경로로 되돌린다.
+class _PathFix:
+    def __init__(self, wsgi):
+        self.wsgi = wsgi
+
+    def __call__(self, environ, start_response):
+        p = environ.get("PATH_INFO") or ""
+        if p in ("/api/index", "/api/index.py", "/api"):
+            raw = (environ.get("REQUEST_URI") or environ.get("RAW_URI")
+                   or environ.get("HTTP_X_ORIGINAL_PATH") or "")
+            path = urllib.parse.urlsplit(raw).path if raw else ""
+            if path.startswith("/api/") and path not in ("/api/index", "/api/index.py"):
+                environ["PATH_INFO"] = path
+        return self.wsgi(environ, start_response)
+
+
+app.wsgi_app = _PathFix(app.wsgi_app)
+
+# `python api/index.py` 로 로컬에서 바로 띄울 수 있게 한다.
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=5000, debug=True)
