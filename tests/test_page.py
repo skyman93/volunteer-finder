@@ -16,9 +16,17 @@ import json
 import os
 import re
 import sys
+import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 failures = []
+
+_TODAY = datetime.date.today()
+
+
+def _ds(n):
+    """오늘 기준 n일 뒤 날짜(픽스처가 날짜에 따라 낡지 않게)."""
+    return (_TODAY + datetime.timedelta(days=n)).isoformat()
 
 
 def check(name, cond, detail=""):
@@ -89,9 +97,9 @@ def main():
 
     print("\n[4] 목록 렌더링·필터")
     progs = [
-        {"id": "p:1", "s": "1365", "r": "용인", "t": "용인 공연 봉사", "o": "용인민예총", "d": "2026-12-12",
-         "d2": "2026-12-12", "st": "13:00", "en": "21:00", "h": 8, "m": 1, "cat": "문화", "lv": 2, "rt": "2026-12-11", "w": True, "v": True},
-        {"id": "d:9", "s": "두볼", "r": "성남", "t": "도서관 서가 정리", "o": "성남시립도서관", "d": "2026-12-13",
+        {"id": "p:1", "s": "1365", "r": "용인", "t": "용인 공연 봉사", "o": "용인민예총", "d": _ds(0),
+         "d2": _ds(0), "st": "13:00", "en": "21:00", "h": 8, "m": 1, "cat": "문화", "lv": 2, "rt": _ds(1), "w": True, "v": True},
+        {"id": "d:9", "s": "두볼", "r": "성남", "t": "도서관 서가 정리", "o": "성남시립도서관", "d": _ds(1),
          "st": "10:00", "en": "12:00", "h": 2, "m": 0, "cat": "행정보조", "lv": 1, "rt": None, "w": True, "v": False},
     ]
     ctx.eval("S.all = %s;" % json.dumps(progs, ensure_ascii=False))
@@ -140,6 +148,61 @@ def main():
               ctx.eval("document.querySelector('#view-%s').hidden" % t))
     sched_html = ctx.eval("document.querySelector('#dowPick').innerHTML")
     check("요일 버튼 7개", sched_html.count('class="dow') == 7, sched_html.count('class="dow'))
+
+    print("\n[8] 모집 대상 필터")
+    for tg in ("all", "y", "u", "a"):
+        check("모집 대상 버튼 data-tg=%s" % tg, ('data-tg="%s"' % tg) in html)
+    check("모집 대상 라벨", "모집 대상" in html)
+
+    tgprogs = [
+        {"id": "p:11", "s": "1365", "r": "성남", "t": "청소년 환경정화", "o": "성남시", "d": _ds(7),
+         "d2": _ds(7), "m": 1, "lv": 2, "rt": _ds(3), "w": True, "v": True, "tg": "y"},
+        {"id": "p:12", "s": "1365", "r": "서울", "t": "대학생 멘토링", "o": "서울시", "d": _ds(7),
+         "d2": _ds(7), "m": 1, "lv": 2, "rt": _ds(3), "w": True, "v": True, "tg": "ua"},
+        {"id": "p:13", "s": "1365", "r": "용인", "t": "성인 대상 박스 포장", "o": "용인시", "d": _ds(7),
+         "d2": _ds(7), "m": 1, "lv": 1, "rt": _ds(3), "w": True, "v": True, "tg": "a"},
+    ]
+    ctx.eval("S.all = %s;" % json.dumps(tgprogs, ensure_ascii=False))
+
+    def cards(k):
+        css = "S.region='all'; S.maleOnly=false; S.period='all'; S.freeOnly=false; S.target='%s'; renderList();" % k
+        ctx.eval(css)
+        return ctx.eval("document.querySelector('#list').innerHTML")
+
+    lst = cards("all")
+    check("전체: 3건", lst.count('class="card"') == 3, lst.count('class="card"'))
+    check("카드에 모집 대상 배지", 'class="b tg"' in lst and "중고등학생" in lst, lst[:300])
+    lst = cards("y")
+    check("중고등학생만: 1건(청소년 공고)",
+          lst.count('class="card"') == 1 and "청소년 환경정화" in lst and "대학생 멘토링" not in lst, lst[:300])
+    lst = cards("u")
+    check("대학생만: 1건(대학생·일반 겸 공고)",
+          lst.count('class="card"') == 1 and "대학생 멘토링" in lst, lst[:300])
+    lst = cards("a")
+    check("일반만: 2건(대학생 겸·성인 공고)",
+          lst.count('class="card"') == 2 and "성인 대상 박스 포장" in lst and "대학생 멘토링" in lst, lst[:300])
+    hint = ctx.eval("document.querySelector('#hintline').innerHTML")
+    check("모집 대상 필터 중 안내 버튼", "모집 대상: 일반만 보는 중" in hint, hint)
+
+    ctx.eval("S.target='u'; saveView();")
+    check("pref:target 저장", ctx.eval("localStorage.getItem('pref:target')") == '"u"',
+          ctx.eval("localStorage.getItem('pref:target')"))
+
+    # 새로 열었을 때 저장한 모집 대상이 되살아나는지(부트 경로)
+    ctx2 = quickjs.Context()
+    ctx2.eval(stub)
+    ctx2.eval("localStorage.setItem('pref:target', '\"a\"');")
+    ctx2.eval(js)
+    check("부트 시 저장한 모집 대상 복원", ctx2.eval("S.target") == "a", ctx2.eval("S.target"))
+
+    ctx.eval("S.target='y'; S.region='서울'; renderList();")
+    empty = ctx.eval("document.querySelector('#list').innerHTML")
+    check("빈 결과에 모집 대상 안내", "모집 대상을 ‘전체’로 바꾸면" in empty, empty[:300])
+
+    ctx.eval("S.target='u'; S.region='all'; renderList(); openSheet(S.all[1]);")
+    sheet = ctx.eval("document.querySelector('#sheetBody').innerHTML")
+    check("상세 시트에 대상 행", "<dt>대상</dt>" in sheet and "대학생·일반" in sheet, sheet[:400])
+    check("상세 시트 대상 배지", 'class="b tg"' in sheet, sheet[:300])
 
     print("\n총 실패 %d건" % len(failures))
     if failures:

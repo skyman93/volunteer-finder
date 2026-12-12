@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<!-- 2026-12-09: 1365 포털(용인·성남·서울, 모집중·청소년) 브라우저 동기화분 병합 -->
+<!-- 2026-12-12: 모집 대상(중고등학생·대학생·일반) 필터 추가 -->
 <title>청소년 봉사 찾기</title>
 <style>
 :root{
@@ -94,6 +94,9 @@ header.top{padding:calc(14px + env(safe-area-inset-top)) 0 10px;border-bottom:1p
 .seg button{padding:6px 10px;font-size:12.5px;font-weight:700;color:var(--ink2);border-right:1px solid var(--line)}
 .seg button:last-child{border-right:0}
 .seg button[aria-pressed="true"]{background:var(--card2);color:var(--ink);box-shadow:inset 0 -2px 0 var(--navy)}
+.seg .n{font-size:10.5px;color:var(--ink3);margin-left:4px;font-variant-numeric:tabular-nums;font-weight:700}
+.seg button[aria-pressed="true"] .n{color:var(--ink2)}
+.flabel{flex:0 0 auto;font-size:11px;font-weight:800;color:var(--ink3);letter-spacing:.01em;padding:0 2px;white-space:nowrap}
 .tgl{
   flex:0 0 auto;border:1px solid var(--line);background:var(--card);border-radius:10px;
   padding:6px 10px;font-size:12.5px;font-weight:700;color:var(--ink2);display:flex;align-items:center;gap:5px
@@ -139,6 +142,7 @@ header.top{padding:calc(14px + env(safe-area-inset-top)) 0 10px;border-bottom:1p
 .b.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent);background:color-mix(in srgb,var(--ok) 9%,var(--card))}
 .b.no{color:var(--stamp);border-color:color-mix(in srgb,var(--stamp) 35%,transparent);background:color-mix(in srgb,var(--stamp) 8%,var(--card))}
 .b.warn{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 35%,transparent);background:color-mix(in srgb,var(--amber) 9%,var(--card))}
+.b.tg{color:var(--navy);border-color:color-mix(in srgb,var(--navy) 28%,transparent);background:color-mix(in srgb,var(--navy) 8%,var(--card))}
 .lv{display:inline-flex;align-items:center;gap:3px}
 .lv i{width:7px;height:7px;border-radius:2px;background:var(--line);display:inline-block}
 .lv i.on{background:var(--ink2)}
@@ -269,6 +273,15 @@ footer.foot{padding:14px 0 26px;font-size:11px;color:var(--ink3);line-height:1.7
     <section id="view-find">
       <div class="filters">
         <div class="chips" id="regionChips"></div>
+        <div class="row2" id="targetRow">
+          <span class="flabel">모집 대상</span>
+          <div class="seg" id="targetSeg">
+            <button data-tg="all" aria-pressed="true">전체</button>
+            <button data-tg="y" aria-pressed="false">중고등학생</button>
+            <button data-tg="u" aria-pressed="false">대학생</button>
+            <button data-tg="a" aria-pressed="false">일반</button>
+          </div>
+        </div>
         <div class="row2">
           <div class="seg" id="periodSeg">
             <button data-p="wv" aria-pressed="true">주말·방학</button>
@@ -374,7 +387,7 @@ const DOWS = ['월','화','수','목','금','토','일'];
 
 const S = {
   all: [], meta: {}, details: {}, tab: 'find',
-  region: 'all', period: 'wv', maleOnly: true, freeOnly: false, sort: 'date',
+  region: 'all', period: 'wv', maleOnly: true, freeOnly: false, sort: 'date', target: 'all',
   schedType: 'dow', dowPick: [0,1,2,3,4],
 };
 try {
@@ -407,6 +420,12 @@ const md = s => { const d = dparse(s); return d ? `${d.getMonth()+1}.${d.getDate
 const mdow = s => { const w = dowOf(s); return w == null ? '' : `(${DOWS[w]})`; };
 const lvName = l => (l === 3 ? '체력·전문' : l === 1 ? '쉬움' : '보통');
 const lvShort = l => (l === 3 ? '상' : l === 1 ? '하' : '중');
+/* 모집 대상: y=중고등학생, u=대학생, a=일반 (백엔드가 원문 필드에서 매긴 코드) */
+const TG_ORDER = ['y', 'u', 'a'];
+const TG_LABEL = { y: '중고등학생', u: '대학생', a: '일반' };
+const tgOf = p => (p && p.tg ? String(p.tg) : 'y');
+const tgHas = (p, k) => tgOf(p).indexOf(k) >= 0;
+const tgText = p => TG_ORDER.filter(k => tgHas(p, k)).map(k => TG_LABEL[k]).join('·') || '중고등학생';
 const ruleOf = p => {
   if (p.u) return p.u;
   const id = String(p.id || '');
@@ -427,7 +446,8 @@ function toast(msg) {
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 1800);
 }
 function saveView() {
-  try { sessionStorage.setItem('view', JSON.stringify({ region: S.region, period: S.period, maleOnly: S.maleOnly, freeOnly: S.freeOnly, sort: S.sort, tab: S.tab })); } catch (e) {}
+  try { sessionStorage.setItem('view', JSON.stringify({ region: S.region, period: S.period, maleOnly: S.maleOnly, freeOnly: S.freeOnly, sort: S.sort, target: S.target, tab: S.tab })); } catch (e) {}
+  try { localStorage.setItem('pref:target', JSON.stringify(S.target)); } catch (e) {}
 }
 
 /* ======================================================= 일정 겹침 */
@@ -470,8 +490,13 @@ function renderChips() {
   ).join('');
 }
 
+function renderTargets() {
+  $$('#targetSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tg === S.target)));
+}
+
 function passFilter(p, schedList) {
   if (S.region !== 'all' && p.r !== S.region && p.r !== '전국') return false;
+  if (S.target !== 'all' && !tgHas(p, S.target)) return false;
   if (S.maleOnly && p.m === 0) return false;
   if (S.period === 'w' && !p.w) return false;
   if (S.period === 'v' && !p.v) return false;
@@ -513,6 +538,7 @@ function cardHtml(p, schedList) {
   const male = p.m === 1 ? '<span class="b ok">남학생 가능</span>'
     : p.m === 0 ? '<span class="b no">여학생 전용</span>'
     : '<span class="b">성별 확인 필요</span>';
+  const tgb = `<span class="b tg">${esc(tgText(p))}</span>`;
   const lv = p.lv || 2;
   const dots = `<span class="b lv l${lv}"><i class="on"></i><i class="${lv>=2?'on':''}"></i><i class="${lv>=3?'on':''}"></i>${lvName(lv)}</span>`;
   const tags = [];
@@ -529,7 +555,7 @@ function cardHtml(p, schedList) {
     <h3>${esc(p.t)}</h3>
     <p class="org">${esc(p.o || '')}</p>
     <p class="when">${whenText(p)}</p>
-    <div class="badges">${male}${dots}${tags.join('')}</div>
+    <div class="badges">${male}${tgb}${dots}${tags.join('')}</div>
   </article>`;
 }
 
@@ -542,6 +568,7 @@ function renderList() {
 
   $('#hintline').innerHTML =
     `<span>조건에 맞는 <b>${items.length}</b>건 / ${total}건</span>` +
+    (S.target !== 'all' ? `<button id="clearTg">모집 대상: ${esc(TG_LABEL[S.target])}만 보는 중</button>` : '') +
     (S.maleOnly && hiddenMale ? `<button id="showFemale">여학생 전용 ${hiddenMale}건 제외됨</button>` : '') +
     `<button id="lvInfo">난이도 기준</button>` +
     (S.freeOnly ? '<button id="clearSchedHint">내 일정 기준으로 거르는 중</button>' : '');
@@ -553,18 +580,21 @@ function renderList() {
   }
 
   const sb = $('#showFemale'); if (sb) sb.onclick = () => { S.maleOnly = false; syncFilters(); renderList(); saveView(); };
+  const ct = $('#clearTg'); if (ct) ct.onclick = () => { S.target = 'all'; syncFilters(); renderList(); saveView(); };
   const li = $('#lvInfo'); if (li) li.onclick = showLegend;
   const cs = $('#clearSchedHint'); if (cs) cs.onclick = () => { S.freeOnly = false; syncFilters(); renderList(); saveView(); };
 }
 
 function emptyHtml() {
+  const tgHint = S.target !== 'all'
+    ? `<br>모집 대상을 ‘전체’로 바꾸면 다른 대상의 공고도 볼 수 있습니다.` : '';
   if (S.region === '용인') {
-    return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>용인은 1365 포털(모집중·청소년) 공고를 브라우저로 직접 받아 와 합쳐 두었습니다.<br>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.</div>`;
+    return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>용인은 1365 포털(모집중·청소년) 공고를 브라우저로 직접 받아 와 합쳐 두었습니다.<br>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.${tgHint}</div>`;
   }
   if (S.region === '성남') {
-    return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.</div>`;
+    return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.${tgHint}</div>`;
   }
-  return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>지금은 이 기간에 모집 중인 공고가 없습니다.<br>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.</div>`;
+  return `<div class="empty"><b>조건에 맞는 봉사가 없습니다</b>지금은 이 기간에 모집 중인 공고가 없습니다.<br>기간을 ‘전체’로 넓히거나 남학생 필터를 풀어 보세요.${tgHint}</div>`;
 }
 
 function prefetchDeadlines() {
@@ -595,6 +625,7 @@ function prefetchDeadlines() {
 function syncFilters() {
   $$('#regionChips .chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.r === S.region)));
   $$('#periodSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.p === S.period)));
+  $$('#targetSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tg === S.target)));
   $('#maleTgl').setAttribute('aria-pressed', String(S.maleOnly));
   $('#maleTgl .box').textContent = S.maleOnly ? '✓' : '';
   $('#freeTgl').setAttribute('aria-pressed', String(S.freeOnly));
@@ -732,6 +763,7 @@ function favCard(f) {
     <p class="fmeta"><b>${esc(f.o || '')}</b> · ${esc(f.r)} · ${esc(f.s)}</p>
     <dl class="facts">
       <div><dt>활동</dt><dd>${esc(when)}</dd></div>
+      ${f.tg ? `<div><dt>대상</dt><dd>${esc(tgText(f))}</dd></div>` : ''}
       <div><dt>모집</dt><dd>${esc(recruit)}</dd></div>
       ${f.p ? `<div><dt>장소</dt><dd>${esc(f.p)}</dd></div>` : ''}
       ${prep ? `<div><dt>준비물</dt><dd>${esc(prep)}</dd></div>` : ''}
@@ -792,7 +824,7 @@ function fetchDetails(ids) {
 
 function addFav(p) {
   const f = { id: p.id, t: p.t, o: p.o, r: p.r, s: p.s, d: p.d, d2: p.d2, st: p.st, en: p.en,
-              h: p.h, rt: p.rt || null, rf: p.rf || null, p: p.p, lv: p.lv, ts: Date.now() };
+              h: p.h, rt: p.rt || null, rf: p.rf || null, p: p.p, lv: p.lv, tg: p.tg, ts: Date.now() };
   LSK.set('fav:' + p.id, f);
   renderFav();
   fetchDetails([p.id]);
@@ -816,11 +848,12 @@ function openSheet(p) {
       <button class="close" id="sheetClose" aria-label="닫기">✕</button>
     </div>
     <p class="org2">${esc(p.o || '')} · ${esc(p.r)} · ${esc(p.s)}</p>
-    <div class="badges">${male}<span class="b lv l${lv}"><i class="on"></i><i class="${lv>=2?'on':''}"></i><i class="${lv>=3?'on':''}"></i>${lvName(lv)}</span>
+    <div class="badges">${male}<span class="b tg">${esc(tgText(p))}</span><span class="b lv l${lv}"><i class="on"></i><i class="${lv>=2?'on':''}"></i><i class="${lv>=3?'on':''}"></i>${lvName(lv)}</span>
       ${p.w ? '<span class="b">주말</span>' : ''}${p.v ? '<span class="b">방학</span>' : ''}
       ${cf === 'yes' ? '<span class="b no">내 일정과 겹침</span>' : cf === 'maybe' ? '<span class="b warn">겹칠 수 있음</span>' : ''}</div>
     <div class="kv">
       <div><dt>활동일</dt><dd>${esc(when)}</dd></div>
+      <div><dt>대상</dt><dd>${esc(tgText(p))}</dd></div>
       <div><dt>모집</dt><dd>${esc(recruit)}</dd></div>
       ${p.c != null ? `<div><dt>인원</dt><dd>모집 ${esc(p.c)}${p.a != null ? ' · 신청 ' + esc(p.a) : ''}</dd></div>` : ''}
       ${p.p ? `<div><dt>장소</dt><dd>${esc(p.p)}</dd></div>` : ''}
@@ -939,7 +972,7 @@ function loadPrograms() {
         stale: !!d.stale,
       });
       renderHeader(S.meta);
-      renderChips(); renderList(); renderFav();
+      renderChips(); renderTargets(); renderList(); renderFav();
       prefetchDeadlines();
     })
     .catch(() => {
@@ -986,6 +1019,10 @@ function bind() {
     const b = e.target.closest('button'); if (!b) return;
     S.period = b.dataset.p; syncFilters(); renderList(); saveView();
   });
+  $('#targetSeg').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    S.target = b.dataset.tg; syncFilters(); renderList(); saveView();
+  });
   $('#maleTgl').onclick = () => { S.maleOnly = !S.maleOnly; syncFilters(); renderList(); saveView(); };
   $('#freeTgl').onclick = () => {
     S.freeOnly = !S.freeOnly; syncFilters(); renderList(); saveView();
@@ -1012,9 +1049,14 @@ function bind() {
   initSchedForm();
   if (hasInitial()) applyMeta(initial);
   else S.meta = { counts: {}, sources: [] };
+  try {
+    const pt = JSON.parse(localStorage.getItem('pref:target') || 'null');
+    if (pt === 'all' || TG_ORDER.indexOf(pt) >= 0) S.target = pt;
+  } catch (e) {}
   syncFilters();
   setTab(S.tab || 'find');
   renderChips();
+  renderTargets();
   renderFav();
   renderSched();
   bootstrapData();

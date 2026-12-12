@@ -65,6 +65,11 @@ def main():
     check("counts.total > 0", counts.get("total", 0) > 0, counts)
     check("p1365.count > 0 (스냅샷 병합)", ((meta or {}).get("p1365") or {}).get("count", 0) > 0,
           (meta or {}).get("p1365"))
+    targets = (meta or {}).get("targets") or {}
+    check("targets 키 y/u/a", all(k in targets for k in ("y", "u", "a")), targets)
+    check("targets 합 >= counts.total", sum(targets.get(k, 0) for k in ("y", "u", "a")) >= counts.get("total", 0), targets)
+    check("target_labels 한글 라벨", ((meta or {}).get("target_labels") or {}).get("y") == "중고등학생",
+          (meta or {}).get("target_labels"))
     check("portal1365.note 있음", bool(((meta or {}).get("portal1365") or {}).get("note")),
           (meta or {}).get("portal1365"))
     check("sources 3개(두볼·성남센터·1365)", len((meta or {}).get("sources") or []) == 3,
@@ -104,6 +109,38 @@ def main():
     r = client.get("/api/programs?male=1")
     male = (r.get_json() or {}).get("programs") or []
     check("남학생 가능 필터(m=0 제외)", r.status_code == 200 and all(p.get("m") != 0 for p in male), len(male))
+
+    print("\n[3-1] 모집 대상 필터")
+    tg_counts = {}
+    for k in ("y", "u", "a"):
+        r = client.get("/api/programs?target=" + k)
+        body = r.get_json() or {}
+        sel = body.get("programs") or []
+        tg_counts[k] = len(sel)
+        check("target=%s 200 + 전 항목 tg 포함" % k,
+              r.status_code == 200 and all(k in (p.get("tg") or "") for p in sel), len(sel))
+        check("target=%s 건수 == meta.targets" % k, len(sel) == targets.get(k), (len(sel), targets.get(k)))
+        check("target=%s 응답에 targets 동봉" % k, (body.get("targets") or {}) == targets, body.get("targets"))
+    print("       중고등학생 %d · 대학생 %d · 일반 %d" % (tg_counts["y"], tg_counts["u"], tg_counts["a"]))
+    r = client.get("/api/programs?target=u&region=성남&male=1")
+    combo = (r.get_json() or {}).get("programs") or []
+    check("target+region+male 조합",
+          r.status_code == 200 and all("u" in (p.get("tg") or "") and p.get("r") in ("성남", "전국")
+                                       and p.get("m") != 0 for p in combo), len(combo))
+    r = client.get("/api/programs?target=zzz")
+    check("알 수 없는 target 은 거르지 않음",
+          r.status_code == 200 and len((r.get_json() or {}).get("programs") or []) == len(progs))
+
+    print("\n[3-2] 모집 대상 매핑 로직")
+    check("'고등학교(남),고등학교(여)' → y", mod.tg_from_grades("고등학교(남),고등학교(여)") == "y")
+    check("'대학교(남),대학교(여)' → u", mod.tg_from_grades("대학교(남),대학교(여)") == "u")
+    check("'일반(남),일반(여)' → ua", mod.tg_from_grades("일반(남),일반(여)") == "ua")
+    check("'학교밖(남)' → y", mod.tg_from_grades("학교밖(남)") == "y")
+    check("1365 '청소년' → y", mod.tg_from_target("청소년") == "y")
+    check("1365 '성인·청소년' → yua", mod.tg_from_target("성인·청소년") == "yua")
+    check("1365 '성인' → ua", mod.tg_from_target("성인") == "ua")
+    check("제목 단서 '대학생' → u", mod.tg_default("대학생 봉사단 모집") == "yu")
+    check("기본 대상은 중고등학생(y)", mod.tg_default("도서관 정리") == "y")
 
     print("\n[4] /api/details")
     r = client.get("/api/details?ids=" + ",".join(snap_ids[:2]))

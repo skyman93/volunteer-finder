@@ -227,6 +227,71 @@ def difficulty(title, body, cat):
     return lv, reason
 
 
+# ---------------------------------------------------------------- 모집 대상
+# y=중고등학생, u=대학생, a=일반(성인). 한 공고가 여러 대상에 걸릴 수 있어 문자열 코드로 둔다.
+TG_ORDER = ("y", "u", "a")
+TG_LABEL = {"y": "중고등학생", "u": "대학생", "a": "일반"}
+
+
+def _tg_join(out):
+    return "".join(k for k in TG_ORDER if k in out)
+
+
+def tg_from_grades(grades):
+    """두볼 '모집교급' 필드 -> 대상 코드.
+
+    예) '고등학교(남),고등학교(여)' -> y / '대학교(남),대학교(여),일반(남),일반(여)' -> u a
+    '학교밖(남),학교밖(여)'는 학교 밖 청소년이라 청소년(y)으로 본다.
+    일반(성인) 대상 공고는 대학생도 신청할 수 있으므로 u를 함께 넣는다.
+    """
+    g = (grades or "").replace(" ", "")
+    out = set()
+    if any(k in g for k in ("중학교", "고등학교", "중고등", "학교밖")):
+        out.add("y")
+    if "대학교" in g or "대학생" in g:
+        out.add("u")
+    if "일반" in g or "성인" in g:
+        out.update(("u", "a"))
+    if "누구나" in g:
+        out.update(TG_ORDER)
+    return _tg_join(out)
+
+
+def tg_from_target(target):
+    """1365 포털 '대상' 필드 -> 대상 코드.
+
+    '청소년' -> y / '성인·청소년' -> y u a / '성인' -> u a / '대학생' -> u
+    """
+    t = (target or "").replace(" ", "")
+    out = set()
+    if any(k in t for k in ("청소년", "중고등", "중·고", "학생", "어린이")):
+        out.add("y")
+    if "대학" in t:
+        out.add("u")
+    if any(k in t for k in ("성인", "일반", "누구나", "가족", "직장", "주부", "동아리")):
+        out.update(("u", "a"))
+    if "누구나" in t:
+        out.update(TG_ORDER)
+    return _tg_join(out)
+
+
+def tg_title_hint(title):
+    """대상 필드가 없는 공고에서 제목 단서만으로 보태는 값."""
+    out = set()
+    if "대학생" in (title or ""):
+        out.add("u")
+    if any(k in (title or "") for k in ("성인", "일반인", "누구나", "직장인", "주부")):
+        out.update(("u", "a"))
+    return out
+
+
+def tg_default(title, base="y"):
+    """필드가 없을 때: 출처의 성격상 기본값(base)에 제목 단서를 더한다."""
+    out = set(base)
+    out |= tg_title_hint(title)
+    return _tg_join(out)
+
+
 # ---------------------------------------------------------------- 성별 판정
 FEMALE_ONLY = ["여학생 전용", "여학생만", "여학생", "여고생", "여자 청소년", "여자청소년",
                "여성만", "여성 전용", "여성전용", "여성 참여자", "여성 대상", "여자만"]
@@ -340,7 +405,7 @@ def _parse_dovol(html, region):
             "id": "d:" + pid, "s": "두볼", "r": reg, "t": title, "o": org, "p": place[:70],
             "d": date, "st": st, "en": en, "h": hours, "m": m_ok,
             "c": cap, "a": (cap - remain) if (cap is not None and remain is not None) else None,
-            "cat": cat, "lv": lv, "lr": lr,
+            "cat": cat, "lv": lv, "lr": lr, "tg": tg_from_grades(grades) or tg_default(title),
             "rt": None, "d2": None,
         })
     return out
@@ -352,16 +417,20 @@ SN_ITEM = re.compile(
     r'<span class="progress">(.*?)</span></a></dt>\s*<dd>\s*<ul>(.*?)</ul>', re.S)
 
 
-def _sn_page(n):
+def _sn_page(n, adult="", yng="Y"):
     params = {
         "menugrp": "020400", "master": "html", "act": "page", "numOfRows": "6",
-        "page": str(n), "keyword": "", "yngbgsPosblAt": "Y",
+        "page": str(n), "keyword": "", "yngbgsPosblAt": yng, "adultPosblAt": adult,
         "noticeBgnde": "", "noticeEndde": "",
     }
     try:
         return get(SN_BASE, params=params, timeout=15)
     except Exception:
         return ""
+
+
+def _sn_ids(html):
+    return {m.group(1) for m in re.finditer(r"progrmRegistNo=(\d+)", html or "")}
 
 
 def _parse_sn(html, region_hint="성남"):
@@ -398,11 +467,20 @@ def _parse_sn(html, region_hint="성남"):
             "a": int(applied.group(1)) if applied else None,
             "cat": "", "lv": lv, "lr": lr, "rt": rt, "rf": rf,
             "dw": dows_between(d0, d1) if d0 else [],
+            "tg": tg_default(title),
         })
     return out
 
 
 def scrape_seongnam(deadline):
+    """성남센터 목록 + 성인·청소년 동시 모집 공고 번호.
+
+    센터 목록에는 공고별 대상 필드가 없다. 대신 센터의 '봉사자유형' 체크박스를
+    성인·청소년 둘 다 켜면 서버가 두 대상 모두 가능한 공고만 내려 준다(단일 체크는
+    무시되고 전체가 온다). 그 목록에 있는 번호는 대상 전체, 나머지는 청소년 기본으로 본다.
+    이 번호 집합은 2시간 캐시해 둔다(새 공고는 캐시에 없어 청소년 기본으로 들어가고,
+    다음 갱신 때 제대로 붙는다).
+    """
     first = _sn_page(1)
     if not first:
         raise RuntimeError("sn_page1")
@@ -411,21 +489,43 @@ def scrape_seongnam(deadline):
     pages = max(1, min(60, (total + 5) // 6))
     items = _parse_sn(first)
     need = [n for n in range(2, pages + 1)]
-    if need:
-        with ThreadPoolExecutor(max_workers=22) as ex:
-            futs = {ex.submit(_sn_page, n): n for n in need}
-            done, _ = wait(list(futs.keys()), timeout=max(1.0, deadline - time.time()))
-            for f in done:
-                try:
-                    items.extend(_parse_sn(f.result()))
-                except Exception:
-                    pass
-    # 중복 제거
+
+    both_ids = None
+    hit = cache_get("snboth:v1", 2 * 3600)
+    if isinstance(hit, list):
+        both_ids = set(hit)
+
+    with ThreadPoolExecutor(max_workers=28) as ex:
+        futs = {ex.submit(_sn_page, n): n for n in need}
+        fb = {}
+        if both_ids is None:
+            both_first = _sn_page(1, adult="Y", yng="Y")
+            both_ids = _sn_ids(both_first)
+            both_pages = []
+            if both_first:
+                tb = re.search(r"총 <span>(\d+)</span>", both_first)
+                n_both = int(tb.group(1)) if tb else 0
+                both_pages = list(range(2, max(1, min(15, (n_both + 5) // 6)) + 1))
+            fb = {ex.submit(_sn_page, n, "Y", "Y"): n for n in both_pages}
+        done, _ = wait(list(futs.keys()) + list(fb.keys()), timeout=max(1.0, deadline - time.time()))
+        for f in done:
+            try:
+                html = f.result()
+            except Exception:
+                continue
+            if f in fb:
+                both_ids |= _sn_ids(html)
+            else:
+                items.extend(_parse_sn(html))
+    if fb and both_ids:
+        cache_set("snboth:v1", sorted(both_ids))
+    # 중복 제거 + 대상 코드 확정
     seen, uniq = set(), []
     for it in items:
         if it["id"] in seen:
             continue
         seen.add(it["id"])
+        it["tg"] = "yua" if it["id"][2:] in both_ids else tg_default(it["t"])
         uniq.append(it)
     return uniq, total
 
@@ -526,6 +626,7 @@ def snapshot_1365_items(snap):
             "d": d0, "d2": d1,
             "st": it.get("st"), "en": it.get("en"), "h": it.get("h"),
             "m": m, "target": target,
+            "tg": tg_from_target(target) or tg_default(title),
             "cat": cat, "mode": it.get("mode") or "",
             "lv": lv, "lr": lr,
             "rt": it.get("rt"), "rf": it.get("rf"),
@@ -555,9 +656,13 @@ def dedupe_1365(base, extra):
     for p in extra:
         hit = index.get(k0(p) + kt(p)) or index.get(k0(p))
         if hit is not None:
-            for f in ("st", "en", "h", "cat", "mode", "target", "g"):
+            for f in ("st", "en", "h", "cat", "mode", "g"):
                 if not hit.get(f) and p.get(f):
                     hit[f] = p[f]
+            # 1365 포털에서 확인한 대상 정보가 더 정확하므로 옮겨 담는다.
+            if p.get("target") and not hit.get("target"):
+                hit["target"] = p["target"]
+                hit["tg"] = tg_from_target(p["target"]) or hit.get("tg") or "y"
             if hit.get("m") in (None, -1) and p.get("m") == 1:
                 hit["m"] = 1
             continue
@@ -568,7 +673,7 @@ def dedupe_1365(base, extra):
 
 # ---------------------------------------------------------------- 목록 조립
 def build_list():
-    key = "list:v2"
+    key = "list:v3"
     cached = cache_get(key, LIST_TTL)
     if cached:
         return cached
@@ -615,6 +720,11 @@ def build_list():
     if not programs and prev:
         prev["stale"] = True
         return prev
+    # 출처 하나가 실패해 직전보다 목록이 줄면, 최근 6시간 안의 직전 목록을 그대로 보여 준다.
+    if prev and errors and len(prev.get("programs") or []) > len(programs):
+        if prev_ts and (time.time() - prev_ts) < 6 * 3600:
+            prev["stale"] = True
+            return prev
 
     for p in programs:
         try:
@@ -625,6 +735,11 @@ def build_list():
         if p.get("d2") and p.get("dw"):
             p["w"] = p["w"] or any(d >= 5 for d in p["dw"])
             p["v"] = p["v"] or is_vacation(p["d2"])
+        # 모집 대상 코드는 최종 한 번만 맞춘다(원문 target이 있으면 그쪽이 우선).
+        if p.get("target"):
+            p["tg"] = tg_from_target(p["target"]) or p.get("tg") or "y"
+        elif not p.get("tg"):
+            p["tg"] = tg_default(p.get("t"))
 
     programs.sort(key=lambda p: (p.get("rt") or "9999-99-99", p.get("d") or "9999-99-99"))
     payload = {
@@ -650,6 +765,7 @@ def build_list():
             "fetched_at": snap1365.get("fetched_at"),
             "counts": snap1365.get("counts") or {},
         },
+        "targets": {k: sum(1 for p in programs if k in (p.get("tg") or "")) for k in TG_ORDER},
         "sn_total": total_sn,
         "errors": errors,
         "stale": False,
@@ -778,6 +894,8 @@ def load():
         "male_ok": sum(1 for p in programs if p.get("m") == 1),
         "weekend": sum(1 for p in programs if p.get("w")),
         "vacation": sum(1 for p in programs if p.get("v")),
+        "targets": data.get("targets") or {k: sum(1 for p in programs if k in (p.get("tg") or "")) for k in TG_ORDER},
+        "target_labels": TG_LABEL,
     }
     return jsonify(meta)
 
@@ -792,10 +910,13 @@ def programs():
     male = request.args.get("male")
     if male == "1":
         items = [p for p in items if p.get("m") != 0]
+    tg = request.args.get("target")
+    if tg in TG_ORDER:
+        items = [p for p in items if tg in (p.get("tg") or "")]
     items = [_compact(p) for p in items]
     body = {"programs": items, "fetched_at": data.get("fetched_at"),
             "counts": data.get("counts", {}), "errors": data.get("errors", []),
-            "stale": data.get("stale", False)}
+            "targets": data.get("targets") or {}, "stale": data.get("stale", False)}
     # 응답 한도(192KB)에 여유를 두고, 큰 날에는 군살을 빼서 내보낸다.
     txt = json.dumps(body, ensure_ascii=False)
     if len(txt.encode("utf-8")) > 160000:
@@ -838,7 +959,7 @@ def details():
 def refresh():
     with _DB_LOCK:
         con = _db()
-        con.execute("DELETE FROM cache WHERE k=?", ("list:v2",))
+        con.execute("DELETE FROM cache WHERE k=?", ("list:v3",))
         con.commit()
         con.close()
     data = build_list()
