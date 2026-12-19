@@ -187,6 +187,12 @@ header.top{padding:calc(14px + env(safe-area-inset-top)) 0 10px;border-bottom:1p
 .srow .st{font-size:13.5px;font-weight:800}
 .srow .sd{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .xbtn{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);color:var(--ink3);display:grid;place-items:center;font-size:15px;flex:0 0 30px}
+.ebtn{flex:0 0 auto;height:30px;padding:0 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--navy) 45%,var(--line));color:var(--navy);font-size:12px;font-weight:800;display:grid;place-items:center}
+.srow{cursor:pointer}
+.srow.editing{background:color-mix(in srgb,var(--navy) 8%,var(--card));border-radius:10px;box-shadow:inset 3px 0 0 var(--navy);padding-left:8px;padding-right:6px;border-bottom-color:transparent}
+.btnrow{display:flex;gap:8px}
+.btnrow .btn{flex:1}
+.syncnote{color:var(--ink2)}
 .presets{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .presets button{font-size:11.5px;font-weight:700;color:var(--navy);border:1px dashed color-mix(in srgb,var(--navy) 40%,transparent);border-radius:8px;padding:6px 9px}
 
@@ -303,9 +309,9 @@ footer.foot{padding:14px 0 26px;font-size:11px;color:var(--ink3);line-height:1.7
     </section>
 
     <section id="view-sched" hidden>
-      <div class="panel">
-        <h2>내 일정 넣기</h2>
-        <p class="lead">학교·학원·가족 일정처럼 이미 정해진 시간을 넣어 두면, 겹치지 않는 봉사만 골라 볼 수 있습니다.</p>
+      <div class="panel" id="schedFormPanel">
+        <h2 id="schedFormTitle">내 일정 넣기</h2>
+        <p class="lead" id="schedFormLead">학교·학원·가족 일정처럼 이미 정해진 시간을 넣어 두면, 겹치지 않는 봉사만 골라 볼 수 있습니다.</p>
         <div class="field">
           <label>반복인가요, 하루인가요?</label>
           <div class="seg" id="schedType" style="width:100%">
@@ -332,14 +338,18 @@ footer.foot{padding:14px 0 26px;font-size:11px;color:var(--ink3);line-height:1.7
           <label>이름 (선택)</label>
           <input class="inp" type="text" id="schedName" placeholder="예: 학교, 수학학원">
         </div>
-        <button class="btn" id="addSched">일정 추가</button>
-        <div class="presets">
+        <div class="btnrow">
+          <button class="btn" id="addSched">일정 추가</button>
+          <button class="btn ghost" id="cancelEdit" hidden>수정 취소</button>
+        </div>
+        <div class="presets" id="schedPresets">
           <button data-pre="school">학교 월–금 08:30–16:30</button>
           <button data-pre="sat">토요일 학원 10:00–13:00</button>
         </div>
       </div>
       <div class="panel">
         <h2>등록된 일정 <span id="schedCount" style="font-size:12px;color:var(--ink3);font-weight:700"></span></h2>
+        <p class="lead" style="margin-bottom:8px">일정을 누르면 위 폼에서 바로 고칠 수 있습니다.</p>
         <div id="schedList"></div>
       </div>
     </section>
@@ -389,7 +399,8 @@ const S = {
   all: [], meta: {}, details: {}, tab: 'find',
   /* freeOnly(빈 시간만): 내 일정과 겹치는 봉사를 검색 결과에서 기본으로 숨긴다. */
   region: 'all', period: 'wv', maleOnly: true, freeOnly: true, sort: 'date', target: 'all',
-  schedType: 'dow', dowPick: [0,1,2,3,4],
+  schedType: 'dow', dowPick: [0,1,2,3,4], editSchedKey: null,
+  syncing: false, syncFailed: false,
 };
 try {
   const v = JSON.parse(sessionStorage.getItem('view') || '{}');
@@ -643,6 +654,62 @@ function syncFilters() {
 }
 
 /* ======================================================= 일정 탭 */
+function syncSchedTypeUI() {
+  $$('#schedType button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === S.schedType)));
+  $('#dowField').hidden = S.schedType !== 'dow';
+  $('#dateField').hidden = S.schedType !== 'date';
+}
+function syncDowPickUI() {
+  $$('#dowPick .dow').forEach(x => x.setAttribute('aria-pressed', String(S.dowPick.indexOf(+x.dataset.d) >= 0)));
+}
+function setSchedFormMode(editing) {
+  $('#schedFormTitle').textContent = editing ? '일정 수정' : '내 일정 넣기';
+  $('#schedFormLead').textContent = editing
+    ? '고친 내용을 저장하면 원래 일정 자리에 그대로 반영됩니다. 그만두려면 수정 취소를 누르세요.'
+    : '학교·학원·가족 일정처럼 이미 정해진 시간을 넣어 두면, 겹치지 않는 봉사만 골라 볼 수 있습니다.';
+  $('#addSched').textContent = editing ? '수정 저장' : '일정 추가';
+  $('#cancelEdit').hidden = !editing;
+  $('#schedPresets').hidden = editing;
+}
+function resetSchedForm() {
+  S.editSchedKey = null;
+  S.schedType = 'dow';
+  S.dowPick = [0, 1, 2, 3, 4];
+  $('#schedStart').value = '09:00';
+  $('#schedEnd').value = '12:00';
+  $('#schedDate').value = $('#schedDate').value || iso(today());
+  $('#schedName').value = '';
+  syncSchedTypeUI(); syncDowPickUI(); setSchedFormMode(false);
+}
+function startEditSched(key) {
+  const s = LSK.get(key);
+  if (!s) return;
+  S.editSchedKey = s.k || key;
+  S.schedType = s.t === 'date' ? 'date' : 'dow';
+  if (S.schedType === 'dow') {
+    S.dowPick = (s.dw || []).slice().sort((a, b) => a - b);
+  } else {
+    $('#schedDate').value = s.date || iso(today());
+  }
+  $('#schedStart').value = s.s || '09:00';
+  $('#schedEnd').value = s.e || '12:00';
+  $('#schedName').value = s.n || '';
+  syncSchedTypeUI(); syncDowPickUI(); setSchedFormMode(true);
+  renderSched();
+  const panel = $('#schedFormPanel');
+  try { if (panel && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+}
+function cancelEditSched() {
+  if (!S.editSchedKey) return;
+  resetSchedForm();
+  renderSched();
+  toast('수정을 취소했습니다');
+}
+function deleteSched(key) {
+  LSK.del(key);
+  if (S.editSchedKey === key) resetSchedForm();
+  renderSched(); renderList(); saveView(); toast('일정을 지웠습니다');
+}
 function renderSched() {
   const list = scheds().sort((a, b) => (a.ts || 0) - (b.ts || 0));
   $('#schedCount').textContent = list.length ? `· ${list.length}개` : '';
@@ -654,15 +721,28 @@ function renderSched() {
       const when = s.t === 'date'
         ? `${md(s.date)}${mdow(s.date)} ${s.s}–${s.e}`
         : `${(s.dw || []).map(d => DOWS[d]).join('·')} ${s.s}–${s.e}`;
-      return `<div class="srow">
+      const ed = !!S.editSchedKey && s.k === S.editSchedKey;
+      return `<div class="srow${ed ? ' editing' : ''}" data-edit="${esc(s.k)}" role="button" tabindex="0">
         <div class="si"><div class="st">${esc(s.n || (s.t === 'date' ? '특정 일정' : '반복 일정'))}</div>
         <div class="sd">${esc(when)}</div></div>
-        <button class="xbtn" data-del="${esc(s.k)}" aria-label="삭제">✕</button>
+        <button class="ebtn" type="button" data-edit="${esc(s.k)}">수정</button>
+        <button class="xbtn" type="button" data-del="${esc(s.k)}" aria-label="삭제">✕</button>
       </div>`;
     }).join('');
   }
-  $$('#schedList [data-del]').forEach(b => b.onclick = () => {
-    LSK.del(b.dataset.del); renderSched(); renderList(); saveView(); toast('일정을 지웠습니다');
+  $$('#schedList .srow').forEach(r => {
+    r.onclick = e => {
+      if (e && e.target && e.target.closest && e.target.closest('[data-del]')) return;
+      startEditSched(r.dataset.edit);
+    };
+    r.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      e.preventDefault(); startEditSched(r.dataset.edit);
+    };
+  });
+  $$('#schedList [data-del]').forEach(b => b.onclick = e => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    deleteSched(b.dataset.del);
   });
 }
 
@@ -678,6 +758,18 @@ function addSched() {
     const dt = $('#schedDate').value;
     if (!dt) { toast('날짜를 골라 주세요'); return; }
     o = { t: 'date', date: dt, s, e, n: name };
+  }
+  if (S.editSchedKey) {
+    /* 수정 저장: 원래 키와 ts(목록 순서)를 그대로 지킨다 */
+    const key = S.editSchedKey;
+    const old = LSK.get(key) || {};
+    o.k = key;
+    o.ts = old.ts != null ? old.ts : Date.now();
+    LSK.set(key, o);
+    resetSchedForm();
+    renderSched(); renderList(); saveView();
+    toast('일정을 수정했습니다');
+    return;
   }
   o.k = 'sched:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   o.ts = Date.now();
@@ -699,23 +791,20 @@ function initSchedForm() {
   });
   $$('#schedType button').forEach(b => b.onclick = () => {
     S.schedType = b.dataset.t;
-    $$('#schedType button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === S.schedType)));
-    $('#dowField').hidden = S.schedType !== 'dow';
-    $('#dateField').hidden = S.schedType !== 'date';
+    syncSchedTypeUI();
   });
   $('#addSched').onclick = addSched;
+  $('#cancelEdit').onclick = cancelEditSched;
   $$('.presets button').forEach(b => b.onclick = () => {
+    if (S.editSchedKey) resetSchedForm();
     if (b.dataset.pre === 'school') {
       S.schedType = 'dow'; S.dowPick = [0,1,2,3,4];
       $('#schedStart').value = '08:30'; $('#schedEnd').value = '16:30'; $('#schedName').value = '학교';
-      $$('#schedType button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === 'dow')));
-      $('#dowField').hidden = false; $('#dateField').hidden = true;
-      $$('#dowPick .dow').forEach(x => x.setAttribute('aria-pressed', String(S.dowPick.indexOf(+x.dataset.d) >= 0)));
+      syncSchedTypeUI(); syncDowPickUI();
       addSched();
     } else {
       S.schedType = 'date';
-      $$('#schedType button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === 'date')));
-      $('#dowField').hidden = true; $('#dateField').hidden = false;
+      syncSchedTypeUI();
       $('#schedStart').value = '10:00'; $('#schedEnd').value = '13:00'; $('#schedName').value = '학원';
       const nxt = new Date();
       const cur = (nxt.getDay() + 6) % 7;
@@ -726,6 +815,7 @@ function initSchedForm() {
     }
   });
   $('#schedDate').value = $('#schedDate').value || iso(today());
+  setSchedFormMode(false);
 }
 
 /* ======================================================= 찜 탭 */
@@ -948,9 +1038,11 @@ function setTab(t) {
 
 /* ======================================================= 데이터 */
 function renderHeader(meta) {
+  meta = meta || S.meta || {};
   const c = meta.counts || {};
   const src = meta.sources || [];
-  const p1365 = meta.portal1365 || {};
+  const p1365 = meta.p1365 || {};
+  const portal = meta.portal1365 || {};
   const total = c.total || S.all.length;
   $('#statline').innerHTML =
     `<span>모집 중 <b>${total}</b>건</span>` +
@@ -962,18 +1054,25 @@ function renderHeader(meta) {
     `<span><span class="dot ${s.ok ? 'on' : 'off'}"></span>${esc(s.name)} ${s.ok ? '<b>' + s.n + '</b>건' : '응답 없음'}</span>`
   ).join(' ');
   const when = meta.fetched_at ? meta.fetched_at.replace('T', ' ').slice(5, 16) : '';
-  $('#srcnote').innerHTML = dots +
-    (when ? ` · ${esc(when)} 기준` : '') +
-    (p1365 && p1365.note ? `<br>${esc(p1365.note)}` : '');
+  const note = portal.note || (p1365 && p1365.note) || '';
+  let line = dots + (when ? ` · ${esc(when)} 기준` : '') + (note ? `<br>${esc(note)}` : '');
+  if (S.syncing) line += '<br><span class="syncnote" id="syncState">열 때마다 최신 공고를 다시 받아오는 중…</span>';
+  else if (S.syncFailed) line += '<br><span class="syncnote" id="syncState">최신 동기화에 실패해 저장된 목록을 보여 줍니다.</span>';
+  $('#srcnote').innerHTML = line;
   $('#foot').innerHTML = `자료: 두볼(e청소년 청소년자원봉사) 봉사활동 모집 목록 · 성남시자원봉사센터 공고 · 1365 자원봉사포털(용인·성남·서울, 모집중·청소년) 브라우저 동기화분.<br>
-    두볼·성남센터는 30분마다, 1365 포털분은 동기화한 시점 기준입니다. 신청·마감 여부는 원문 공고가 기준입니다.` + (meta.stale ? '<br><b>지금은 저장해 둔 이전 목록을 보여 주고 있습니다.</b>' : '');
+    두볼·성남센터는 들어올 때마다 새로 받아오고, 1365 포털분은 위에 적힌 스냅샷 동기화 시점 기준입니다. 신청·마감 여부는 원문 공고가 기준입니다.` + (meta.stale ? '<br><b>지금은 저장해 둔 이전 목록을 보여 주고 있습니다.</b>' : '');
 }
 
-function loadPrograms() {
-  fetch('api/programs', { headers: { Accept: 'application/json' } })
+function loadPrograms(opts) {
+  const silent = !!(opts && opts.silent);
+  return fetch('api/programs', { headers: { Accept: 'application/json' } })
     .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
     .then(d => {
-      S.all = d.programs || [];
+      const progs = d.programs || [];
+      const sig = JSON.stringify(progs);
+      const changed = sig !== S._progSig;
+      S._progSig = sig;
+      S.all = progs;
       S.meta = Object.assign({}, S.meta, {
         counts: d.counts || {},
         fetched_at: d.fetched_at || S.meta.fetched_at,
@@ -981,25 +1080,29 @@ function loadPrograms() {
         stale: !!d.stale,
       });
       renderHeader(S.meta);
-      renderChips(); renderTargets(); renderList(); renderFav();
-      prefetchDeadlines();
+      if (!silent || changed) {
+        renderChips(); renderTargets(); renderList(); renderFav();
+        if (changed) { S._pf = false; prefetchDeadlines(); }
+      }
+      return d;
     })
     .catch(() => {
-      $('#list').innerHTML = '<div class="empty"><b>목록을 불러오지 못했습니다</b>잠시 뒤 다시 열어 주세요.<br>공고 원문은 두볼(youth.go.kr)·1365.go.kr 에서 바로 확인할 수 있습니다.</div>';
+      if (!silent) $('#list').innerHTML = '<div class="empty"><b>목록을 불러오지 못했습니다</b>잠시 뒤 다시 열어 주세요.<br>공고 원문은 두볼(youth.go.kr)·1365.go.kr 에서 바로 확인할 수 있습니다.</div>';
+      return null;
     });
 }
 
 /* ======================================================= 시작 데이터
-   피클 미니앱에서는 window.initialData 가 채워져 있지만,
+   피클 미니앱에서는 window.initialData 가 채워져 있고,
    일반 웹 브라우저에서는 비어 있으므로 api/load 로 메타데이터를 먼저 받아 온다. */
 function applyMeta(m) {
   if (!m) return;
   initial = Object.assign({}, initial, m);
-  S.meta = {
+  S.meta = Object.assign({}, S.meta, {
     counts: m.counts || {}, sources: m.sources || [], p1365: m.p1365 || {},
     portal1365: m.portal1365 || {}, fetched_at: m.fetched_at || null,
     stale: !!m.stale, errors: m.errors || [],
-  };
+  });
   renderHeader(S.meta);
   renderChips();
   syncFilters();
@@ -1009,13 +1112,38 @@ function hasInitial() {
   return !!(initial && typeof initial === 'object' && initial.counts && Object.keys(initial.counts).length);
 }
 
+/* 앱/웹에 들어올 때마다: 캐시된 목록을 먼저 보여 주고, 이어서 백그라운드로
+   api/refresh 한 번을 불러 최신 두볼·성남센터 공고(백엔드가 1365 직접 조회를
+   할 수 있으면 그쪽도)로 조용히 바꿔 준다. 진행 중이면 다시 부르지 않는다. */
+function syncOnEntry() {
+  if (S.syncing) return;
+  S.syncing = true;
+  S.syncFailed = false;
+  renderHeader(S.meta);
+  fetch('api/refresh', { headers: { Accept: 'application/json' } })
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+    .then(d => {
+      if (!d || !d.ok) throw new Error('refresh failed');
+      return fetch('api/load', { headers: { Accept: 'application/json' } })
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then(m => { if (m && m.counts) applyMeta(m); return loadPrograms({ silent: true }); });
+    })
+    .catch(() => { S.syncFailed = true; })
+    .then(() => { S.syncing = false; renderHeader(S.meta); });
+}
+
 function bootstrapData() {
-  if (hasInitial()) { applyMeta(initial); loadPrograms(); return; }
+  if (hasInitial()) {
+    loadPrograms().then(syncOnEntry);
+    return;
+  }
   $('#list').innerHTML = '<div class="empty"><b>목록을 불러오는 중입니다</b>두볼·성남센터·1365 공고를 모으는 데 몇 초 걸릴 수 있습니다.</div>';
   fetch('api/load', { headers: { Accept: 'application/json' } })
     .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
-    .then(m => { applyMeta(m); loadPrograms(); })
-    .catch(() => { loadPrograms(); });   // 메타를 못 받아도 목록은 그대로 시도한다
+    .then(m => { applyMeta(m); return loadPrograms(); })
+    .catch(() => loadPrograms())   // 메타를 못 받아도 목록은 그대로 시도한다
+    .then(syncOnEntry);
 }
 
 /* ======================================================= 시작 */
@@ -1057,7 +1185,7 @@ function bind() {
   bind();
   initSchedForm();
   if (hasInitial()) applyMeta(initial);
-  else S.meta = { counts: {}, sources: [] };
+  else S.meta = { counts: {}, sources: [], p1365: {}, portal1365: {} };
   try {
     const pt = JSON.parse(localStorage.getItem('pref:target') || 'null');
     if (pt === 'all' || TG_ORDER.indexOf(pt) >= 0) S.target = pt;

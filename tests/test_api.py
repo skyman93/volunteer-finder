@@ -75,6 +75,13 @@ def main():
     check("sources 3개(두볼·성남센터·1365)", len((meta or {}).get("sources") or []) == 3,
           (meta or {}).get("sources"))
     check("/api/load 응답시간 < 30s", time.time() - t0 < 30, round(time.time() - t0, 1))
+    pmeta = (meta or {}).get("portal1365") or {}
+    check("portal1365.direct 는 bool", isinstance(pmeta.get("direct"), bool), pmeta)
+    snap_fetched = ((meta or {}).get("p1365") or {}).get("fetched_at")
+    check("portal1365.snapshot_fetched_at == p1365.fetched_at", pmeta.get("snapshot_fetched_at") == snap_fetched,
+          (pmeta.get("snapshot_fetched_at"), snap_fetched))
+    check("portal1365.note 에 스냅샷 시각 포함", bool(snap_fetched) and
+          (snap_fetched.replace("T", " ")[:16] in (pmeta.get("note") or "")), pmeta.get("note"))
 
     print("\n[3] /api/programs")
     t1 = time.time()
@@ -168,6 +175,29 @@ def main():
     check("PATH_INFO=/api/index → /api/health 로 복원", r.status_code == 200 and (r.get_json() or {}).get("ok") is True,
           (r.status_code, r.get_data(as_text=True)[:120]))
     check("보정 없이 /api/index 자체는 404", client.get("/api/index").status_code == 404)
+
+    print("\n[8] /api/refresh (진입 시 동기화)")
+    prev_fetched = (client.get("/api/programs").get_json() or {}).get("fetched_at")
+    time.sleep(1.1)
+    t2 = time.time()
+    r = client.get("/api/refresh")
+    rf = r.get_json() or {}
+    check("refresh 200", r.status_code == 200, r.status_code)
+    check("refresh ok=true", rf.get("ok") is True, rf)
+    check("refresh 가 캐시를 건너뛰고 새로 만듬", bool(rf.get("fetched_at")) and rf.get("fetched_at") != prev_fetched,
+          (prev_fetched, rf.get("fetched_at")))
+    for key in ("fetched_at", "counts", "sources", "p1365", "portal1365", "stale", "errors"):
+        check("refresh 응답 키 %s" % key, key in rf, sorted(rf.keys()))
+    check("refresh counts.total > 0", (rf.get("counts") or {}).get("total", 0) > 0, rf.get("counts"))
+    check("refresh portal1365.direct 는 bool", isinstance((rf.get("portal1365") or {}).get("direct"), bool),
+          rf.get("portal1365"))
+    # refresh 뒤 api/load·api/programs 가 새 목록을 돌려준다
+    meta2 = client.get("/api/load").get_json() or {}
+    check("refresh 후 api/load fetched_at 일치", meta2.get("fetched_at") == rf.get("fetched_at"),
+          (meta2.get("fetched_at"), rf.get("fetched_at")))
+    prog2 = client.get("/api/programs").get_json() or {}
+    check("refresh 후 api/programs 비어 있지 않음", len(prog2.get("programs") or []) > 0, len(prog2.get("programs") or []))
+    check("refresh 응답시간 < 10s", time.time() - t2 < 10, round(time.time() - t2, 1))
 
     print("\n총 %.1fs · 실패 %d건" % (time.time() - t0, len(failures)))
     if failures:

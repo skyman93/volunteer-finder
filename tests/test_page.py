@@ -30,6 +30,20 @@ def _ds(n):
     return (_TODAY + datetime.timedelta(days=n)).isoformat()
 
 
+def drain(ctx, limit=300):
+    """quickjs 마이크로태스크(Promise .then)를 끝까지 실행한다."""
+    n = 0
+    while n < limit:
+        try:
+            if not ctx.execute_pending_job():
+                break
+        except Exception as e:  # noqa: BLE001
+            print("  (pending job error: %r)" % (e,))
+            break
+        n += 1
+    return n
+
+
 def check(name, cond, detail=""):
     ok = bool(cond)
     print(("  OK   " if ok else "  FAIL ") + name + (("  — " + str(detail)[:300]) if detail and not ok else ""))
@@ -298,6 +312,275 @@ def main():
     check("일정은 있으나 겹침 0건: 기존 안내 유지",
           "내 일정 기준으로 거르는 중" in hint and "일정 겹침" not in hint, hint)
     check("겹침 0건: 3건 모두 표시", lst.count('class="card"') == 3, lst.count('class="card"'))
+
+    print("\n[10] 등록된 일정 바로 수정")
+    ctx7 = quickjs.Context()
+    ctx7.eval(stub)
+    ctx7.eval("localStorage.setItem('sched:a', JSON.stringify({k:'sched:a', t:'dow', dw:[0,1,2,3,4], s:'08:30', e:'16:30', n:'학교', ts:100}));")
+    ctx7.eval("localStorage.setItem('sched:b', JSON.stringify({k:'sched:b', t:'date', date:'%s', s:'10:00', e:'13:00', n:'학원', ts:200}));" % _ds(7))
+    ctx7.eval(js)
+    ctx7.eval("setTab('sched');")
+    rows = ctx7.eval("document.querySelector('#schedList').innerHTML")
+    check("일정 행마다 수정 버튼", rows.count('class="ebtn"') == 2 and 'data-edit="sched:a"' in rows, rows[:300])
+    check("일정 행에 삭제 버튼 유지", rows.count('data-del=') == 2, rows.count('data-del='))
+
+    ctx7.eval("startEditSched('sched:a');")
+    check("수정 모드 진입: editSchedKey", ctx7.eval("S.editSchedKey") == "sched:a", ctx7.eval("S.editSchedKey"))
+    check("폼 제목 '일정 수정'", ctx7.eval("document.querySelector('#schedFormTitle').textContent") == "일정 수정")
+    check("저장 버튼 '수정 저장'", ctx7.eval("document.querySelector('#addSched').textContent") == "수정 저장")
+    check("옆에 '수정 취소' 버튼 표시", ctx7.eval("document.querySelector('#cancelEdit').hidden") is False
+          and 'id="cancelEdit" hidden>수정 취소</button>' in html)
+    check("수정 모드 안내 문구", "원래 일정 자리" in ctx7.eval("document.querySelector('#schedFormLead').textContent"))
+    check("반복 일정: 유형·요일 복원", ctx7.eval("S.schedType") == "dow"
+          and ctx7.eval("JSON.stringify(S.dowPick)") == "[0,1,2,3,4]", ctx7.eval("JSON.stringify(S.dowPick)"))
+    check("반복 일정: 시간·이름 복원",
+          [ctx7.eval("document.querySelector('%s').value" % s) for s in ("#schedStart", "#schedEnd", "#schedName")]
+          == ["08:30", "16:30", "학교"])
+    check("반복 일정: 요일 필드 표시·날짜 필드 숨김",
+          ctx7.eval("document.querySelector('#dowField').hidden") is False
+          and ctx7.eval("document.querySelector('#dateField').hidden") is True)
+    check("편집 중인 행 하이라이트", 'class="srow editing"' in ctx7.eval("document.querySelector('#schedList').innerHTML"))
+    check("수정 누르면 폼으로 스크롤", ctx7.eval("document.querySelector('#schedFormPanel')._scrolled") is True)
+
+    # 겹침 필터 즉시 재계산 확인용 봉사 (D+7 11:00–14:00, 지금은 학원 10:00–13:00 과 겹침)
+    fixprogs = [
+        {"id": "p:71", "s": "1365", "r": "성남", "t": "겹치는 환경정화", "o": "성남시", "d": _ds(7),
+         "d2": _ds(7), "st": "11:00", "en": "14:00", "h": 3, "m": 1, "lv": 2, "rt": _ds(3),
+         "w": True, "v": True, "tg": "y"},
+    ]
+    ctx7.eval("S.all = %s;" % json.dumps(fixprogs, ensure_ascii=False))
+    ctx7.eval("S.region='all'; S.maleOnly=false; S.period='all'; S.target='all'; S.freeOnly=true; renderList();")
+    lst = ctx7.eval("document.querySelector('#list').innerHTML")
+    check("수정 전: 겹치는 봉사 숨김", "겹치는 환경정화" not in lst, lst[:200])
+
+    ctx7.eval("startEditSched('sched:b');")
+    check("특정 날짜 일정 복원", ctx7.eval("S.schedType") == "date"
+          and ctx7.eval("document.querySelector('#schedDate').value") == _ds(7)
+          and ctx7.eval("document.querySelector('#dowField').hidden") is True
+          and ctx7.eval("document.querySelector('#dateField').hidden") is False)
+    check("특정 날짜 일정 시간 복원",
+          [ctx7.eval("document.querySelector('%s').value" % s) for s in ("#schedStart", "#schedEnd")]
+          == ["10:00", "13:00"])
+
+    # 학원 시간을 15:00–17:00 으로 바꿔 '수정 저장'
+    ctx7.eval("document.querySelector('#schedStart').value='15:00';"
+              "document.querySelector('#schedEnd').value='17:00';"
+              "document.querySelector('#schedName').value='학원(변경)';"
+              "document.querySelector('#addSched').onclick();")
+    saved = json.loads(ctx7.eval("localStorage.getItem('sched:b')") or "{}")
+    check("같은 키에 덮어쓰기(키 유지)", saved.get("k") == "sched:b", saved)
+    check("원래 ts 유지", saved.get("ts") == 200, saved.get("ts"))
+    check("고친 값 저장", saved.get("t") == "date" and saved.get("date") == _ds(7)
+          and saved.get("s") == "15:00" and saved.get("e") == "17:00" and saved.get("n") == "학원(변경)", saved)
+    check("일정 키 개수 유지(새 키 안 생김)",
+          json.loads(ctx7.eval("JSON.stringify(LSK.keys('sched:').sort())")) == ["sched:a", "sched:b"],
+          ctx7.eval("JSON.stringify(LSK.keys('sched:'))"))
+    check("ts 순서 유지",
+          ctx7.eval("scheds().sort((a,b)=>(a.ts||0)-(b.ts||0)).map(s=>s.k).join(',')") == "sched:a,sched:b")
+    check("저장 후 편집 모드 해제", ctx7.eval("S.editSchedKey") is None, ctx7.eval("S.editSchedKey"))
+    check("저장 후 폼 추가 모드 복귀",
+          ctx7.eval("document.querySelector('#addSched').textContent") == "일정 추가"
+          and ctx7.eval("document.querySelector('#cancelEdit').hidden") is True
+          and ctx7.eval("document.querySelector('#schedFormTitle').textContent") == "내 일정 넣기")
+    check("저장 후 폼 초기화",
+          ctx7.eval("document.querySelector('#schedName').value") == ""
+          and ctx7.eval("document.querySelector('#schedStart').value") == "09:00"
+          and ctx7.eval("document.querySelector('#schedEnd').value") == "12:00")
+    check("토스트 '일정을 수정했습니다'",
+          ctx7.eval("document.querySelector('#toast').textContent") == "일정을 수정했습니다",
+          ctx7.eval("document.querySelector('#toast').textContent"))
+    rows = ctx7.eval("document.querySelector('#schedList').innerHTML")
+    check("목록에 고친 이름·시간 반영·하이라이트 해제",
+          "학원(변경)" in rows and "15:00–17:00" in rows and 'class="srow editing"' not in rows, rows[:300])
+    lst = ctx7.eval("document.querySelector('#list').innerHTML")
+    hint = ctx7.eval("document.querySelector('#hintline').innerHTML")
+    check("겹침 필터 즉시 재계산: 이제 표시", "겹치는 환경정화" in lst, lst[:200])
+    check("겹침 안내 사라짐", "일정 겹침" not in hint, hint)
+
+    # 반복 일정을 특정 날짜(겹치는 시간)로 바꿔 저장하면 같은 키로 내용만 바뀌고 다시 걸러진다
+    ctx7.eval("startEditSched('sched:a'); S.schedType='date'; syncSchedTypeUI();"
+              "document.querySelector('#schedDate').value='%s';"
+              "document.querySelector('#schedStart').value='11:00';"
+              "document.querySelector('#schedEnd').value='14:00';"
+              "document.querySelector('#schedName').value='겹치게'; addSched();" % _ds(7))
+    saved_a = json.loads(ctx7.eval("localStorage.getItem('sched:a')") or "{}")
+    check("유형 전환 저장도 같은 키·ts 유지", saved_a.get("k") == "sched:a" and saved_a.get("ts") == 100
+          and saved_a.get("t") == "date" and saved_a.get("date") == _ds(7), saved_a)
+    lst = ctx7.eval("document.querySelector('#list').innerHTML")
+    hint = ctx7.eval("document.querySelector('#hintline').innerHTML")
+    check("겹침 필터 즉시 재계산: 다시 숨김", "겹치는 환경정화" not in lst, lst[:200])
+    check("겹침 안내 다시 표시", "일정 겹침 1건 제외됨" in hint, hint)
+
+    # 수정 취소
+    ctx7.eval("startEditSched('sched:b');")
+    ctx7.eval("document.querySelector('#schedName').value='저장 안 될 값';"
+              "document.querySelector('#cancelEdit').onclick();")
+    check("수정 취소: 저장값 그대로",
+          json.loads(ctx7.eval("localStorage.getItem('sched:b')")).get("n") == "학원(변경)")
+    check("수정 취소 후 추가 모드 복귀",
+          ctx7.eval("S.editSchedKey") is None
+          and ctx7.eval("document.querySelector('#addSched').textContent") == "일정 추가"
+          and ctx7.eval("document.querySelector('#schedFormTitle').textContent") == "내 일정 넣기"
+          and ctx7.eval("document.querySelector('#cancelEdit').hidden") is True)
+    check("수정 취소 후 하이라이트 해제",
+          'class="srow editing"' not in ctx7.eval("document.querySelector('#schedList').innerHTML"))
+
+    # 수정 중인 일정의 ✕ 삭제 → 편집 모드 해제 + 항목 삭제
+    ctx7.eval("startEditSched('sched:a');")
+    check("삭제 전 편집 중", ctx7.eval("S.editSchedKey") == "sched:a")
+    ctx7.eval("deleteSched('sched:a');")
+    check("편집 중 일정 삭제 → 키 제거", ctx7.eval("localStorage.getItem('sched:a')") is None)
+    check("편집 중 일정 삭제 → 편집 모드 해제·폼 추가 모드",
+          ctx7.eval("S.editSchedKey") is None
+          and ctx7.eval("document.querySelector('#schedFormTitle').textContent") == "내 일정 넣기"
+          and ctx7.eval("document.querySelector('#addSched').textContent") == "일정 추가")
+    check("삭제 후 토스트", ctx7.eval("document.querySelector('#toast').textContent") == "일정을 지웠습니다")
+
+    # 추가 모드는 그대로 동작(새 키 생성)
+    ctx7.eval("document.querySelector('#schedName').value='새 일정'; document.querySelector('#addSched').onclick();")
+    check("추가 모드로 새 일정 생성",
+          ctx7.eval("LSK.keys('sched:').length") == 2
+          and "새 일정" in ctx7.eval("document.querySelector('#schedList').innerHTML")
+          and ctx7.eval("document.querySelector('#toast').textContent") == "일정을 넣었습니다",
+          ctx7.eval("JSON.stringify(LSK.keys('sched:'))"))
+
+    print("\n[11] 진입 시 자동 동기화 (api/refresh 백그라운드 1회)")
+    old_meta = {
+        "fetched_at": "2026-12-19T09:00:00+09:00",
+        "counts": {"성남": 20, "용인": 30, "서울": 25, "전국": 2, "total": 77},
+        "sources": [
+            {"name": "두볼(청소년자원봉사)", "ok": True, "n": 25},
+            {"name": "1365·성남센터", "ok": True, "n": 20},
+            {"name": "1365 포털(브라우저 동기화)", "ok": True, "n": 30},
+        ],
+        "p1365": {"count": 30, "collected": 110, "fetched_at": "2026-12-09T20:36:13+09:00"},
+        "portal1365": {"ok": True, "note": "1365.go.kr 모집중·청소년 공고를 브라우저로 직접 받아와 합쳤습니다 · 동기화 2026-12-09 20:36."},
+        "stale": False, "errors": [],
+    }
+    new_meta = json.loads(json.dumps(old_meta, ensure_ascii=False))
+    new_meta["fetched_at"] = "2026-12-19T10:05:00+09:00"
+    new_meta["counts"] = {"성남": 21, "용인": 30, "서울": 25, "전국": 2, "total": 78}
+    new_meta["portal1365"] = {
+        "ok": True, "direct": False, "why": "TimeoutError",
+        "note": "1365.go.kr 모집중·청소년 공고는 브라우저로 직접 받아 둔 스냅샷(2026-12-09 20:36 동기화) 기준입니다. "
+                "1365.go.kr 본사는 이 백엔드에서 직접 연결할 수 없어(TimeoutError) 열 때마다 새로 받아오지는 못합니다.",
+    }
+    old_progs = [
+        {"id": "p:81", "s": "1365", "r": "성남", "t": "이전 목록 봉사", "o": "성남시", "d": _ds(5),
+         "d2": _ds(5), "st": "10:00", "en": "12:00", "h": 2, "m": 1, "lv": 2, "rt": _ds(3),
+         "w": True, "v": True, "tg": "y"},
+    ]
+    new_progs = old_progs + [
+        {"id": "p:82", "s": "1365", "r": "성남", "t": "새로 받은 봉사", "o": "성남시", "d": _ds(6),
+         "d2": _ds(6), "st": "10:00", "en": "12:00", "h": 2, "m": 1, "lv": 1, "rt": _ds(4),
+         "w": True, "v": True, "tg": "y"},
+    ]
+    fix = {
+        "load_old": old_meta, "load_new": new_meta,
+        "prog_old": {"programs": old_progs, "fetched_at": old_meta["fetched_at"], "counts": old_meta["counts"], "errors": [], "stale": False},
+        "prog_new": {"programs": new_progs, "fetched_at": new_meta["fetched_at"], "counts": new_meta["counts"], "errors": [], "stale": False},
+        "refresh": {"ok": True, "fetched_at": new_meta["fetched_at"], "counts": new_meta["counts"]},
+    }
+    handler_js = """
+    window.__phase = 0;
+    window.__refreshReady = false;
+    window.__pending = [];
+    window.__fetchHandler = function (url) {
+      var u = String(url);
+      function resp(body) { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(body); } }); }
+      if (u.indexOf('api/refresh') === 0) {
+        if (!window.__refreshReady) return new Promise(function (res) { window.__pending.push(res); });
+        return resp(window.__fix.refresh);
+      }
+      if (u.indexOf('api/load') === 0) return resp(window.__phase === 0 ? window.__fix.load_old : window.__fix.load_new);
+      if (u.indexOf('api/programs') === 0) return resp(window.__phase === 0 ? window.__fix.prog_old : window.__fix.prog_new);
+      if (u.indexOf('api/details') === 0) return resp({ details: {} });
+      return resp({});
+    };
+    """
+    ctx8 = quickjs.Context()
+    ctx8.eval(stub)
+    ctx8.eval("sessionStorage.setItem('view', JSON.stringify({tab:'sched'}));")
+    ctx8.eval("window.__fix = %s;" % json.dumps(fix, ensure_ascii=False))
+    ctx8.eval(handler_js)
+    ctx8.eval(js)
+    drain(ctx8)
+    fetches = json.loads(ctx8.eval("JSON.stringify(window.__fetches)"))
+    check("부팅: api/load → api/programs 먼저", fetches[:2] == ["api/load", "api/programs"], fetches)
+    check("이어서 api/refresh 1회 호출", len(fetches) >= 3 and fetches[2] == "api/refresh" and fetches.count("api/refresh") == 1, fetches)
+    check("동기화 진행 중 S.syncing=true", ctx8.eval("S.syncing") is True)
+    check("진행 중 헤더에 동기화 상태 표시",
+          "다시 받아오는 중" in ctx8.eval("document.querySelector('#srcnote').innerHTML"),
+          ctx8.eval("document.querySelector('#srcnote').innerHTML"))
+    lst = ctx8.eval("document.querySelector('#list').innerHTML")
+    check("동기화 전 캐시 목록 먼저 표시", "이전 목록 봉사" in lst, lst[:200])
+    ctx8.eval("syncOnEntry(); syncOnEntry();")
+    drain(ctx8)
+    fetches2 = json.loads(ctx8.eval("JSON.stringify(window.__fetches)"))
+    check("진행 중 중복 api/refresh 없음 (S.syncing 가드)", fetches2.count("api/refresh") == 1, fetches2)
+    ctx8.eval("window.__refreshReady = true; window.__phase = 1;"
+              "var res = window.__pending.shift();"
+              "res({ok:true, status:200, json:function(){ return Promise.resolve(window.__fix.refresh); }});")
+    drain(ctx8)
+    fetches3 = json.loads(ctx8.eval("JSON.stringify(window.__fetches)"))
+    check("리프레시 후 api/load·api/programs 재조회",
+          fetches3[3:5] == ["api/load", "api/programs"] and fetches3.count("api/refresh") == 1, fetches3)
+    check("동기화 완료 후 S.syncing=false·syncFailed=false",
+          ctx8.eval("S.syncing") is False and ctx8.eval("S.syncFailed") is False)
+    lst = ctx8.eval("document.querySelector('#list').innerHTML")
+    check("새 목록으로 조용히 갱신", "새로 받은 봉사" in lst, lst[:300])
+    stat = ctx8.eval("document.querySelector('#statline').innerHTML")
+    check("헤더 건수 갱신", "78" in stat, stat)
+    note = ctx8.eval("document.querySelector('#srcnote').innerHTML")
+    check("헤더 기준 시각 갱신", "12-19 10:05" in note, note)
+    check("1365 스냅샷 시각·직접 연결 불가 안내 표시",
+          "2026-12-09 20:36" in note and "직접 연결할 수 없어" in note, note)
+    check("동기화 완료 후 진행 문구 사라짐", "다시 받아오는 중" not in note, note)
+    check("동기화가 보고 있던 탭을 바꾸지 않음", ctx8.eval("S.tab") == "sched", ctx8.eval("S.tab"))
+
+    print("\n[12] 동기화 실패 시 조용히 캐시 유지")
+    ctx9 = quickjs.Context()
+    ctx9.eval(stub)
+    ctx9.eval("window.__fix = %s;" % json.dumps(fix, ensure_ascii=False))
+    ctx9.eval("""
+    window.__fetchHandler = function (url) {
+      var u = String(url);
+      function resp(body) { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(body); } }); }
+      if (u.indexOf('api/refresh') === 0) return Promise.reject(new Error('HTTP 500'));
+      if (u.indexOf('api/load') === 0) return resp(window.__fix.load_old);
+      if (u.indexOf('api/programs') === 0) return resp(window.__fix.prog_old);
+      return resp({ details: {} });
+    };
+    """)
+    ctx9.eval(js)
+    drain(ctx9)
+    fetches = json.loads(ctx9.eval("JSON.stringify(window.__fetches)"))
+    check("실패해도 api/refresh 는 1회 시도", fetches.count("api/refresh") == 1, fetches)
+    check("실패 시 S.syncing=false·syncFailed=true",
+          ctx9.eval("S.syncing") is False and ctx9.eval("S.syncFailed") is True,
+          (ctx9.eval("S.syncing"), ctx9.eval("S.syncFailed")))
+    lst = ctx9.eval("document.querySelector('#list').innerHTML")
+    check("실패해도 캐시 목록 유지", "이전 목록 봉사" in lst, lst[:200])
+    note = ctx9.eval("document.querySelector('#srcnote').innerHTML")
+    check("실패 상태를 헤더에 표시", "최신 동기화에 실패" in note, note)
+
+    print("\n[13] 미니앱 initialData 부팅 + 진입 동기화")
+    ctx10 = quickjs.Context()
+    ctx10.eval(stub)
+    ctx10.eval("window.initialData = %s;" % json.dumps(old_meta, ensure_ascii=False))
+    ctx10.eval("window.__fix = %s;" % json.dumps(fix, ensure_ascii=False))
+    ctx10.eval(handler_js)
+    ctx10.eval("window.__phase = 1; window.__refreshReady = true;")
+    ctx10.eval(js)
+    note0 = ctx10.eval("document.querySelector('#srcnote').innerHTML")
+    check("initialData의 1365 안내 즉시 표시", "2026-12-09 20:36" in note0, note0)
+    drain(ctx10)
+    fetches = json.loads(ctx10.eval("JSON.stringify(window.__fetches)"))
+    check("initialData 있으면 api/programs 먼저", fetches[:1] == ["api/programs"], fetches)
+    check("이어서 api/refresh 1회", fetches.count("api/refresh") == 1 and "api/load" in fetches, fetches)
+    check("미니앱도 동기화 후 새 목록", "새로 받은 봉사" in ctx10.eval("document.querySelector('#list').innerHTML"))
+    note = ctx10.eval("document.querySelector('#srcnote').innerHTML")
+    check("미니앱 헤더에 갱신된 동기화 상태", "12-19 10:05" in note and "직접 연결할 수 없어" in note, note)
 
     print("\n총 실패 %d건" % len(failures))
     if failures:

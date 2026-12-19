@@ -22,7 +22,7 @@
       focus: function () {},
       blur: function () {},
       click: function () {},
-      scrollIntoView: function () {},
+      scrollIntoView: function (opts) { this._scrolled = true; this._scrollOpts = opts || null; },
       closest: function () { return null; },
       querySelector: function (s) { return El(s); },
       querySelectorAll: function () { return []; }

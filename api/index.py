@@ -555,20 +555,51 @@ def scrape_dovol(deadline):
 
 
 def probe_1365():
+    """1365.go.kr 본사에 이 백엔드가 TCP로 직접 연결할 수 있는지 1.5초만 재 본다(6시간 캐시)."""
     key = "p1365:v1"
     hit = cache_get(key, 6 * 3600)
-    if hit:
+    if isinstance(hit, dict) and "direct" in hit:
         return hit
     import socket
     try:
         s = socket.create_connection(("www.1365.go.kr", 443), timeout=1.5)
         s.close()
-        out = {"ok": True, "note": "1365.go.kr 연결됨"}
+        out = {"ok": True, "direct": True, "why": "",
+               "note": "1365.go.kr에 백엔드에서 직접 연결됩니다."}
     except Exception as e:
-        out = {"ok": False,
-               "note": "1365.go.kr 본사가 이 백엔드 네트워크에서 막혀 있어(%s) 성남센터의 1365 연계 공고로 대체합니다." % type(e).__name__}
+        why = type(e).__name__
+        out = {"ok": False, "direct": False, "why": why,
+               "note": "1365.go.kr 본사가 이 백엔드 네트워크에서 막혀 있습니다(%s)." % why}
     cache_set(key, out)
     return out
+
+
+def portal_1365_meta(data):
+    """헤더에 표시할 1365 포털 상태: 스냅샷 수집 시각과 백엔드 직접 연결 가능 여부를 정직하게 담는다."""
+    p1365 = data.get("p1365") or {}
+    probe = probe_1365()
+    direct = bool(probe.get("direct", probe.get("ok")))
+    snap_n = int(p1365.get("count") or 0)
+    snap_when = (p1365.get("fetched_at") or "").replace("T", " ")[:16] or "시각 미상"
+    why = probe.get("why") or "연결 차단"
+    if snap_n and direct:
+        note = ("1365.go.kr 모집중·청소년 공고를 브라우저로 직접 받아 둔 스냅샷(%s 동기화)으로 합쳤습니다. "
+                "이 백엔드에서는 1365.go.kr 직접 연결도 열려 있습니다." % snap_when)
+    elif snap_n:
+        note = ("1365.go.kr 모집중·청소년 공고는 브라우저로 직접 받아 둔 스냅샷(%s 동기화) 기준입니다. "
+                "1365.go.kr 본사는 이 백엔드에서 직접 연결할 수 없어(%s) 열 때마다 새로 받아오지는 못합니다."
+                % (snap_when, why))
+    else:
+        note = probe.get("note") or ""
+    return {
+        "ok": bool(snap_n) or direct,
+        "direct": direct,
+        "why": ("" if direct else why),
+        "direct_note": probe.get("note") or "",
+        "snapshot_fetched_at": p1365.get("fetched_at"),
+        "counts": p1365.get("counts") or {},
+        "note": note,
+    }
 
 
 # ---------------------------------------------------------------- 1365 스냅샷(브라우저 동기화)
@@ -672,11 +703,12 @@ def dedupe_1365(base, extra):
 
 
 # ---------------------------------------------------------------- 목록 조립
-def build_list():
+def build_list(force=False):
     key = "list:v3"
-    cached = cache_get(key, LIST_TTL)
-    if cached:
-        return cached
+    if not force:
+        cached = cache_get(key, LIST_TTL)
+        if cached:
+            return cached
 
     deadline = time.time() + SCRAPE_BUDGET
     dovol, sn, total_sn, errors = [], [], 0, []
@@ -875,20 +907,12 @@ def _compact(p):
 def load():
     data = build_list()
     programs = data.get("programs", [])
-    p1365 = data.get("p1365") or {}
-    if p1365.get("count"):
-        when = (p1365.get("fetched_at") or "").replace("T", " ")[:16]
-        src = {"ok": True,
-               "note": ("1365.go.kr 모집중·청소년 공고를 브라우저로 직접 받아와 합쳤습니다 · 동기화 %s."
-                        % when)}
-    else:
-        src = probe_1365()
     meta = {
         "fetched_at": data.get("fetched_at"),
         "counts": data.get("counts", {}),
         "sources": data.get("sources", []),
-        "p1365": p1365,
-        "portal1365": src,
+        "p1365": data.get("p1365") or {},
+        "portal1365": portal_1365_meta(data),
         "stale": data.get("stale", False),
         "errors": data.get("errors", []),
         "male_ok": sum(1 for p in programs if p.get("m") == 1),
@@ -957,13 +981,12 @@ def details():
 
 @app.get("/api/refresh")
 def refresh():
-    with _DB_LOCK:
-        con = _db()
-        con.execute("DELETE FROM cache WHERE k=?", ("list:v3",))
-        con.commit()
-        con.close()
-    data = build_list()
-    return jsonify(ok=True, fetched_at=data.get("fetched_at"), counts=data.get("counts", {}))
+    # 캐시를 지우는 대신 강제로 다시 만들어 직전 목록을 장애 시 폴백으로 남겨 둔다.
+    data = build_list(force=True)
+    return jsonify(ok=True, fetched_at=data.get("fetched_at"), counts=data.get("counts", {}),
+                   sources=data.get("sources", []), p1365=data.get("p1365") or {},
+                   portal1365=portal_1365_meta(data), stale=bool(data.get("stale")),
+                   errors=data.get("errors", []))
 
 
 @app.get("/api/health")
