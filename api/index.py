@@ -58,7 +58,8 @@ DB_PATH = os.path.join(DATA_DIR, "volunteer-cache.db")
 
 LIST_TTL = 30 * 60          # 목록 캐시 30분
 DETAIL_TTL = 6 * 60 * 60    # 상세 캐시 6시간
-SCRAPE_BUDGET = 6.8         # 한 요청에 쓸 스크래핑 예산(초). 백엔드 요청 제한은 10초.
+SCRAPE_BUDGET = 12.0        # 한 요청에 쓸 스크래핑 예산(초). Vercel 함수 제한 30초 안에서
+                            # 1365 실시간 수집과 동시에 돌더라도 성남센터가 끝나도록 여유를 둔다.
 TIMEOUT = 12
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -868,7 +869,7 @@ def scrape_1365_live(deadline):
         return label, pg, parse_1365_page(_decode_1365(rr), label)
 
     items, ok_labels = [], set()
-    ex = ThreadPoolExecutor(max_workers=8)
+    ex = ThreadPoolExecutor(max_workers=5)
     try:
         futs = [ex.submit(fetch, t) for t in tasks]
         done, _ = wait(futs, timeout=max(0.3, deadline - time.time()))
