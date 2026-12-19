@@ -869,7 +869,7 @@ def scrape_1365_live(deadline):
         return label, pg, parse_1365_page(_decode_1365(rr), label)
 
     items, ok_labels = [], set()
-    ex = ThreadPoolExecutor(max_workers=5)
+    ex = ThreadPoolExecutor(max_workers=8)
     try:
         futs = [ex.submit(fetch, t) for t in tasks]
         done, _ = wait(futs, timeout=max(0.3, deadline - time.time()))
