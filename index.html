@@ -364,7 +364,7 @@ footer.foot{padding:14px 0 26px;font-size:11px;color:var(--ink3);line-height:1.7
         <h2>신청, 이렇게 하면 됩니다</h2>
         <div class="legend" style="margin-top:8px">
           <div class="lg"><div class="sw"></div><div><b>두볼(youth.go.kr)</b> — 청소년활동 → 청소년자원봉사 Dovol → 봉사활동 찾기 → 활동명 → [활동 신청]. 1인당 3개까지 신청되고, 3회 불참하면 3개월간 신청이 막힙니다. 신청 후 마이페이지 → 봉사활동 관리에서 신청내역·계획서를 확인하세요.</div></div>
-          <div class="lg"><div class="sw l1"></div><div><b>1365 자원봉사포털</b> — 1365.go.kr 로그인 → 봉사참여 → 봉사신청 → 공고 확인 후 신청. 기관 승인 뒤 활동하고, 활동 1~2주 후 [나의 자원봉사]에서 확인서를 발급하거나 NEIS로 보낼 수 있습니다. 용인·성남·서울 공고는 브라우저로 직접 받아와 동기화해 두었습니다.</div></div>
+          <div class="lg"><div class="sw l1"></div><div><b>1365 자원봉사포털</b> — 1365.go.kr 로그인 → 봉사참여 → 봉사신청 → 공고 확인 후 신청. 기관 승인 뒤 활동하고, 활동 1~2주 후 [나의 자원봉사]에서 확인서를 발급하거나 NEIS로 보낼 수 있습니다. 용인·성남·서울 공고는 1365 포털에서 받아와 함께 보여 줍니다.</div></div>
           <div class="lg"><div class="sw l3"></div><div><b>공통</b> — 중·고등학생은 평일 인정 시간이 학교마다 다릅니다. 신청 전 담임 선생님께 인정 시간을 확인하고, 준비물·복장은 공고의 안내를 따르세요.</div></div>
         </div>
       </div>
@@ -1060,7 +1060,7 @@ function renderHeader(meta) {
   else if (S.syncFailed) line += '<br><span class="syncnote" id="syncState">최신 동기화에 실패해 저장된 목록을 보여 줍니다.</span>';
   $('#srcnote').innerHTML = line;
   $('#foot').innerHTML = `자료: 두볼(e청소년 청소년자원봉사) 봉사활동 모집 목록 · 성남시자원봉사센터 공고 · 1365 자원봉사포털(용인·성남·서울, 모집중·청소년) 브라우저 동기화분.<br>
-    두볼·성남센터는 들어올 때마다 새로 받아오고, 1365 포털분은 위에 적힌 스냅샷 동기화 시점 기준입니다. 신청·마감 여부는 원문 공고가 기준입니다.` + (meta.stale ? '<br><b>지금은 저장해 둔 이전 목록을 보여 주고 있습니다.</b>' : '');
+    공고는 들어올 때마다 새로 받아오며, 위에 적힌 시각이 마지막 동기화 시각입니다. 신청·마감 여부는 원문 공고가 기준입니다.` + (meta.stale ? '<br><b>지금은 저장해 둔 이전 목록을 보여 주고 있습니다.</b>' : '');
 }
 
 function loadPrograms(opts) {
