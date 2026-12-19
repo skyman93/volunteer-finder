@@ -21,7 +21,8 @@
       appendChild: function () {},
       focus: function () {},
       blur: function () {},
-      click: function () {},
+      click: function () { this._clicked = (this._clicked || 0) + 1; },
+      remove: function () { if (this.parentNode && this.parentNode.removeChild) this.parentNode.removeChild(this); this.parentNode = null; },
       scrollIntoView: function (opts) { this._scrolled = true; this._scrollOpts = opts || null; },
       closest: function () { return null; },
       querySelector: function (s) { return El(s); },
@@ -36,14 +37,19 @@
   }
 
   var cache = {};
+  var created = [];
   var document = {
     querySelector: function (s) { if (!cache[s]) cache[s] = El(s); return cache[s]; },
     querySelectorAll: function () { return []; },
     getElementById: function (id) { return document.querySelector('#' + id); },
     addEventListener: function () {},
     removeEventListener: function () {},
-    createElement: function (t) { return El(t); },
-    body: { style: {} },
+    createElement: function (t) { var el = El(t); el.tagName = String(t).toUpperCase(); created.push(el); return el; },
+    body: {
+      style: {},
+      appendChild: function (el) { el.parentNode = this; return el; },
+      removeChild: function (el) { if (el) el.parentNode = null; return el; }
+    },
     documentElement: { style: {} },
     title: ''
   };
@@ -85,7 +91,8 @@
     matchMedia: function () { return { matches: false, addListener: function () {}, addEventListener: function () {} }; },
     addEventListener: function () {},
     location: { href: 'http://localhost/', search: '', hash: '' },
-    __fetches: fetches
+    __fetches: fetches,
+    __created: created
   };
 
   globalThis.window = win;
@@ -101,8 +108,38 @@
   };
   globalThis.alert = function () {};
   globalThis.confirm = function () { return true; };
-  globalThis.setTimeout = function () { return 0; };
-  globalThis.clearTimeout = function () {};
+
+  /* 타이머: 콜백을 모아 두었다가 window.__flushTimers() 로 한 번에 실행한다 */
+  var timers = [];
+  var timerSeq = 1;
+  globalThis.setTimeout = function (fn) { var id = timerSeq++; timers.push({ id: id, fn: fn }); return id; };
+  globalThis.clearTimeout = function (id) {
+    for (var i = 0; i < timers.length; i++) { if (timers[i].id === id) { timers.splice(i, 1); break; } }
+  };
+  win.__flushTimers = function () {
+    var list = timers.slice(); timers = [];
+    list.forEach(function (t) { try { if (typeof t.fn === 'function') t.fn(); } catch (e) {} });
+    return list.length;
+  };
+
+  /* Blob·URL: 파일 다운로드(내보내기)를 브라우저 없이 확인하기 위한 최소 구현 */
+  function StubBlob(parts, opts) {
+    this.parts = (parts || []).map(function (p) { return String(p); });
+    this.type = (opts && opts.type) || '';
+    this.size = this.parts.join('').length;
+  }
+  StubBlob.prototype.text = function () { return Promise.resolve(this.parts.join('')); };
+  globalThis.Blob = StubBlob;
+  var blobSeq = 0;
+  var blobUrls = {};
+  var revoked = [];
+  globalThis.URL = {
+    createObjectURL: function (b) { var u = 'blob:stub/' + (++blobSeq); blobUrls[u] = b; return u; },
+    revokeObjectURL: function (u) { revoked.push(u); delete blobUrls[u]; }
+  };
+  win.__blobUrls = blobUrls;
+  win.__revoked = revoked;
+
   globalThis.Intl = globalThis.Intl || {};
   globalThis.__El = El;
 })();

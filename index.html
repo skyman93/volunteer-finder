@@ -196,6 +196,9 @@ header.top{padding:calc(14px + env(safe-area-inset-top)) 0 10px;border-bottom:1p
 .syncnote{color:var(--ink2)}
 .presets{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .presets button{font-size:11.5px;font-weight:700;color:var(--navy);border:1px dashed color-mix(in srgb,var(--navy) 40%,transparent);border-radius:8px;padding:6px 9px}
+.schedio{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.schedio .btn{flex:1 1 140px;width:auto;min-height:44px;padding:10px 12px;font-size:13px}
+.schednote{font-size:11.5px;color:var(--ink3);line-height:1.6;margin:8px 0 0}
 
 /* ---------- favorites ---------- */
 .fav{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:13px;margin-bottom:10px;box-shadow:var(--shadow)}
@@ -352,6 +355,12 @@ footer.foot{padding:14px 0 26px;font-size:11px;color:var(--ink3);line-height:1.7
         <h2>등록된 일정 <span id="schedCount" style="font-size:12px;color:var(--ink3);font-weight:700"></span></h2>
         <p class="lead" style="margin-bottom:8px">일정을 누르면 위 폼에서 바로 고칠 수 있습니다.</p>
         <div id="schedList"></div>
+        <div class="schedio">
+          <button class="btn ghost" id="exportSched" type="button">일정 내보내기</button>
+          <button class="btn ghost" id="importSched" type="button">일정 가져오기</button>
+          <input type="file" id="importSchedFile" accept=".json,application/json" hidden>
+        </div>
+        <p class="schednote">이 브라우저에만 저장됩니다. 다른 기기로 옮길 때 파일로 내보내고 가져오세요.</p>
       </div>
     </section>
 
@@ -815,8 +824,166 @@ function initSchedForm() {
       addSched();
     }
   });
+  $('#exportSched').onclick = exportSched;
+  $('#importSched').onclick = () => {
+    const inp = $('#importSchedFile');
+    if (!inp) return;
+    try { inp.value = ''; } catch (e) {}
+    inp.click();
+  };
+  $('#importSchedFile').onchange = onImportSchedFile;
   $('#schedDate').value = $('#schedDate').value || iso(today());
   setSchedFormMode(false);
+}
+
+/* ======================================================= 일정 내보내기·가져오기 */
+const SCHED_FILE_FORMAT = 'volunteer-finder-schedules';
+const SCHED_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+function isSchedTime(v) { return typeof v === 'string' && SCHED_TIME_RE.test(v); }
+function isSchedDate(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = dparse(v);
+  return !!d && iso(d) === v;
+}
+/* 저장된 sched:* 를 키와 함께 돌려주고 ts 순으로 정렬한다 */
+function schedEntries() {
+  return LSK.keys('sched:').map(k => {
+    const s = LSK.get(k);
+    return (s && typeof s === 'object') ? Object.assign({}, s, { k: s.k || k }) : null;
+  }).filter(Boolean).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
+/* 내용(유형·요일/날짜·시작·종료·이름)이 같은지 비교하는 서명 */
+function schedSig(s) {
+  const t = s.t === 'date' ? 'date' : 'dow';
+  const when = t === 'date' ? String(s.date || '') : (s.dw || []).slice().sort((a, b) => a - b).join(',');
+  const n = s.n == null ? '' : String(s.n).trim();
+  return [t, when, s.s || '', s.e || '', n].join('|');
+}
+function exportSched() {
+  const list = schedEntries();
+  if (!list.length) { toast('내보낼 일정이 없습니다'); return; }
+  const schedules = list.map(s => {
+    const o = { t: s.t === 'date' ? 'date' : 'dow' };
+    if (o.t === 'date') o.date = s.date;
+    else o.dw = (s.dw || []).slice().sort((a, b) => a - b);
+    o.s = s.s; o.e = s.e; o.n = s.n || '';
+    o.k = s.k;
+    if (typeof s.ts === 'number') o.ts = s.ts;
+    return o;
+  });
+  const payload = {
+    format: SCHED_FILE_FORMAT,
+    version: 1,
+    exported_at: new Date().toISOString(),
+    schedules: schedules,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'volunteer-schedules-' + iso(new Date()) + '.json';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  try { if (a.remove) a.remove(); else if (a.parentNode) a.parentNode.removeChild(a); } catch (e) {}
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+  toast(list.length + '개 일정을 내보냈습니다');
+}
+/* 가져온 항목 하나를 검증·정규화한다. 잘못되었으면 null */
+function normImportSched(it) {
+  if (!it || typeof it !== 'object' || Array.isArray(it)) return null;
+  if (!isSchedTime(it.s) || !isSchedTime(it.e)) return null;
+  const n = typeof it.n === 'string' ? it.n.trim() : '';
+  const k = (typeof it.k === 'string' && it.k.indexOf('sched:') === 0) ? it.k : null;
+  const ts = (typeof it.ts === 'number' && isFinite(it.ts)) ? it.ts : null;
+  if (it.t === 'dow') {
+    if (!Array.isArray(it.dw) || !it.dw.length) return null;
+    const dw = [];
+    for (let i = 0; i < it.dw.length; i++) {
+      const d = it.dw[i];
+      if (typeof d !== 'number' || !Number.isInteger(d) || d < 0 || d > 6) return null;
+      if (dw.indexOf(d) < 0) dw.push(d);
+    }
+    dw.sort((a, b) => a - b);
+    return { t: 'dow', dw: dw, s: it.s, e: it.e, n: n, k: k, ts: ts };
+  }
+  if (it.t === 'date') {
+    if (!isSchedDate(it.date)) return null;
+    return { t: 'date', date: it.date, s: it.s, e: it.e, n: n, k: k, ts: ts };
+  }
+  return null;
+}
+/* 파일 텍스트를 읽어 유효 일정 배열을 돌려준다. 구조가 잘못되면 null */
+function parseSchedImport(text) {
+  let data;
+  try { data = JSON.parse(String(text || '')); } catch (e) { return null; }
+  let arr = null;
+  if (Array.isArray(data)) arr = data;
+  else if (data && typeof data === 'object' && Array.isArray(data.schedules)) arr = data.schedules;
+  if (!arr) return null;
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    const it = normImportSched(arr[i]);
+    if (it) out.push(it);
+  }
+  return out;
+}
+function newSchedKey(used) {
+  let k;
+  do {
+    k = 'sched:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  } while (used[k] || localStorage.getItem(k) != null);
+  return k;
+}
+function mergeSchedImport(items) {
+  const used = {};
+  LSK.keys('sched:').forEach(k => { used[k] = true; });
+  const sigs = {};
+  scheds().forEach(s => { sigs[schedSig(s)] = true; });
+  const base = Date.now();
+  let added = 0, dup = 0;
+  items.forEach((it, idx) => {
+    const sig = schedSig(it);
+    if (sigs[sig]) { dup++; return; }
+    let k = it.k;
+    if (!k || k.indexOf('sched:') !== 0 || used[k] || localStorage.getItem(k) != null) k = newSchedKey(used);
+    const o = { t: it.t };
+    if (it.t === 'dow') o.dw = it.dw.slice(); else o.date = it.date;
+    o.s = it.s; o.e = it.e; o.n = it.n; o.k = k;
+    o.ts = (typeof it.ts === 'number' && isFinite(it.ts)) ? it.ts : base + idx;
+    LSK.set(k, o);
+    used[k] = true; sigs[sig] = true; added++;
+  });
+  return { added: added, dup: dup };
+}
+function importSchedText(text) {
+  const items = parseSchedImport(text);
+  if (!items || !items.length) { toast('올바른 일정 파일이 아닙니다'); return false; }
+  const res = mergeSchedImport(items);
+  renderSched(); renderList(); saveView();
+  if (res.added > 0) toast(res.added + '개 일정을 가져왔습니다' + (res.dup > 0 ? ' (중복 ' + res.dup + '건 건너뜀)' : ''));
+  else toast('새로 추가할 일정이 없습니다 (중복 ' + res.dup + '건)');
+  return true;
+}
+function readSchedFile(file) {
+  if (file && typeof file.text === 'function') return file.text();
+  return new Promise((resolve, reject) => {
+    try {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ''));
+      r.onerror = () => reject(r.error || new Error('read failed'));
+      r.readAsText(file);
+    } catch (e) { reject(e); }
+  });
+}
+function onImportSchedFile() {
+  const inp = $('#importSchedFile');
+  const f = inp && inp.files && inp.files[0];
+  if (!f) { if (inp) inp.value = ''; return; }
+  readSchedFile(f)
+    .then(txt => { importSchedText(txt); })
+    .catch(() => { toast('올바른 일정 파일이 아닙니다'); })
+    .then(() => { try { inp.value = ''; } catch (e) {} });
 }
 
 /* ======================================================= 찜 탭 */

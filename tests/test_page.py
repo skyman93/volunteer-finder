@@ -11,6 +11,7 @@ quickjs + tests/dom_stub.js 로 페이지 스크립트를 실제로 실행한다
   * 메타데이터(counts·sources·portal1365) 반영, 카드·필터·상세·찜 렌더링
   * 옛 미니앱 전용 링크(prompt:)가 남아 있지 않음
   * 빈 시간만 필터 기본 ON(일정 겹침 제외)과 해제·복원 동작
+  * 일정 내보내기·가져오기(JSON 파일 다운로드·병합·중복 건너뜀·오류 시 보존)
 """
 
 import json
@@ -581,6 +582,244 @@ def main():
     check("미니앱도 동기화 후 새 목록", "새로 받은 봉사" in ctx10.eval("document.querySelector('#list').innerHTML"))
     note = ctx10.eval("document.querySelector('#srcnote').innerHTML")
     check("미니앱 헤더에 갱신된 동기화 상태", "12-19 10:05" in note and "직접 연결할 수 없어" in note, note)
+
+    print("\n[14] 일정 내보내기·가져오기")
+    check("내보내기 버튼 #exportSched", 'id="exportSched"' in html)
+    check("가져오기 버튼 #importSched", 'id="importSched"' in html)
+    check("파일 입력 #importSchedFile (json accept·hidden)",
+          'id="importSchedFile"' in html and 'accept=".json,application/json"' in html
+          and re.search(r'<input[^>]*id="importSchedFile"[^>]*hidden', html) is not None)
+    check("저장 안내 한 줄", "이 브라우저에만 저장됩니다. 다른 기기로 옮길 때 파일로 내보내고 가져오세요." in html)
+    check("내보내기·가져오기 버튼 터치 높이 44px 이상 CSS", ".schedio .btn{" in html and "min-height:44px" in html)
+
+    # 14-1 내보내기: 일정 0건 가드
+    ctx11 = quickjs.Context()
+    ctx11.eval(stub)
+    ctx11.eval(js)
+    created_before = ctx11.eval("window.__created.length")
+    ctx11.eval("document.querySelector('#exportSched').onclick()")
+    check("빈 목록 내보내기 토스트", ctx11.eval("document.querySelector('#toast').textContent") == "내보낼 일정이 없습니다",
+          ctx11.eval("document.querySelector('#toast').textContent"))
+    check("빈 목록이면 다운로드 안 함", ctx11.eval("window.__created.length") == created_before)
+
+    # 14-2 내보내기: JSON 포맷·내용·파일 이름·revoke
+    ctx12 = quickjs.Context()
+    ctx12.eval(stub)
+    ctx12.eval("localStorage.setItem('sched:b', JSON.stringify({k:'sched:b', t:'date', date:'2026-12-24', s:'10:00', e:'13:00', n:'학원', ts:200}));")
+    ctx12.eval("localStorage.setItem('sched:a', JSON.stringify({k:'sched:a', t:'dow', dw:[4,0,2,1,3], s:'08:30', e:'16:30', n:'학교', ts:100}));")
+    ctx12.eval(js)
+    ctx12.eval("document.querySelector('#exportSched').onclick()")
+    check("내보내기 토스트 2건", ctx12.eval("document.querySelector('#toast').textContent") == "2개 일정을 내보냈습니다",
+          ctx12.eval("document.querySelector('#toast').textContent"))
+    exp = json.loads(ctx12.eval("""(function(){
+      var a = window.__created[window.__created.length - 1];
+      var blob = window.__blobUrls[a.href];
+      return JSON.stringify({clicked: a._clicked || 0, download: a.download, href: a.href,
+        type: blob ? blob.type : null, text: blob ? blob.parts.join('') : null,
+        revoked: window.__revoked.slice()});
+    })()"""))
+    check("다운로드 링크 클릭", exp["clicked"] == 1, exp["clicked"])
+    check("파일 이름 volunteer-schedules-YYYY-MM-DD.json",
+          exp["download"] == "volunteer-schedules-%s.json" % _TODAY.isoformat(), exp["download"])
+    check("Blob MIME application/json", exp["type"] == "application/json", exp["type"])
+    payload = json.loads(exp["text"] or "{}")
+    check("format·version", payload.get("format") == "volunteer-finder-schedules" and payload.get("version") == 1,
+          list(payload.keys()))
+    check("exported_at ISO 시각", isinstance(payload.get("exported_at"), str) and "T" in payload["exported_at"]
+          and payload["exported_at"].endswith("Z"), payload.get("exported_at"))
+    sch = payload.get("schedules") or []
+    check("일정 2건 ts 순", [x.get("n") for x in sch] == ["학교", "학원"], sch)
+    check("반복 일정: 요일 정렬 배열·내용", len(sch) > 0 and sch[0].get("t") == "dow" and sch[0].get("dw") == [0, 1, 2, 3, 4]
+          and sch[0].get("s") == "08:30" and sch[0].get("e") == "16:30", sch[:1])
+    check("날짜 일정: date·내용", len(sch) > 1 and sch[1].get("t") == "date" and sch[1].get("date") == "2026-12-24"
+          and sch[1].get("s") == "10:00" and sch[1].get("e") == "13:00", sch[1:2])
+    check("내보낸 일정에 k·ts 포함", len(sch) > 0 and sch[0].get("k") == "sched:a" and sch[0].get("ts") == 100, sch[:1])
+    check("revoke 전에는 URL 유지", exp["revoked"] == [] and exp["href"].startswith("blob:"), exp["revoked"])
+    ctx12.eval("window.__flushTimers()")
+    check("URL.revokeObjectURL 호출", json.loads(ctx12.eval("JSON.stringify(window.__revoked)")) == [exp["href"]])
+    check("revoke 후 URL 정리", ctx12.eval("Object.keys(window.__blobUrls).length") == 0)
+
+    # 14-3 가져오기: 병합(기존 보존·중복 건너뜀·키 재사용/생성)
+    ctx13 = quickjs.Context()
+    ctx13.eval(stub)
+    ctx13.eval("localStorage.setItem('sched:a', JSON.stringify({k:'sched:a', t:'dow', dw:[0,1,2,3,4], s:'08:30', e:'16:30', n:'학교', ts:100}));")
+    ctx13.eval(js)
+    imp_doc = {
+        "format": "volunteer-finder-schedules",
+        "version": 1,
+        "exported_at": "2026-12-19T01:00:00.000Z",
+        "schedules": [
+            {"t": "dow", "dw": [4, 3, 2, 1, 0], "s": "08:30", "e": "16:30", "n": "학교", "k": "sched:dup", "ts": 50},
+            {"t": "dow", "dw": [5], "s": "10:00", "e": "13:00", "n": "토요 학원", "k": "sched:imp1", "ts": 300},
+            {"t": "date", "date": "2026-12-31", "s": "14:00", "e": "16:00", "n": "봉사 준비", "k": "sched:a", "ts": 400},
+            {"t": "date", "date": "2027-01-05", "s": "09:00", "e": "11:00", "n": "시험"},
+        ],
+    }
+    imp_text = json.dumps(imp_doc, ensure_ascii=False)
+    ctx13.eval("sessionStorage.removeItem('view');")
+    ctx13.eval("importSchedText(%s)" % json.dumps(imp_text))
+    check("병합 가져오기 토스트(중복 표시)",
+          ctx13.eval("document.querySelector('#toast').textContent") == "3개 일정을 가져왔습니다 (중복 1건 건너뜀)",
+          ctx13.eval("document.querySelector('#toast').textContent"))
+    snap = json.loads(ctx13.eval("JSON.stringify(LSK.keys('sched:').slice().sort().map(k => LSK.get(k)))"))
+    check("가져온 뒤 4건", len(snap) == 4, [s.get("n") for s in snap])
+    by_name = {s.get("n"): s for s in snap}
+    check("기존 일정 보존(같은 키·내용)", by_name["학교"]["k"] == "sched:a" and by_name["학교"]["s"] == "08:30"
+          and by_name["학교"]["ts"] == 100, by_name.get("학교"))
+    check("중복 항목의 키 sched:dup 는 저장 안 함",
+          "sched:dup" not in json.loads(ctx13.eval("JSON.stringify(LSK.keys('sched:'))")))
+    check("충돌 없는 k 그대로 사용(k·ts 유지)", by_name["토요 학원"]["k"] == "sched:imp1"
+          and by_name["토요 학원"]["ts"] == 300 and by_name["토요 학원"]["dw"] == [5], by_name.get("토요 학원"))
+    check("기존 키와 겹치면 새 키 생성", by_name["봉사 준비"]["k"].startswith("sched:")
+          and by_name["봉사 준비"]["k"] != "sched:a" and by_name["봉사 준비"]["date"] == "2026-12-31",
+          by_name.get("봉사 준비"))
+    now_ms = ctx13.eval("Date.now()")
+    sy = by_name.get("시험", {})
+    check("k·ts 없으면 새 키·ts 생성", isinstance(sy.get("k"), str) and sy["k"].startswith("sched:")
+          and isinstance(sy.get("ts"), (int, float)) and abs(sy["ts"] - now_ms) < 60000, sy)
+    check("키 중복 없음", len({s.get("k") for s in snap}) == 4)
+    rows = ctx13.eval("document.querySelector('#schedList').innerHTML")
+    check("가져오기 후 등록 일정 목록 즉시 갱신",
+          all(x in rows for x in ("토요 학원", "봉사 준비", "시험"))
+          and "4개" in ctx13.eval("document.querySelector('#schedCount').textContent"),
+          ctx13.eval("document.querySelector('#schedCount').textContent"))
+    check("가져오기 후 saveView 호출(view 저장)", ctx13.eval("sessionStorage.getItem('view')") is not None)
+
+    arr_text = json.dumps([{"t": "dow", "dw": [6], "s": "13:00", "e": "15:00", "n": "일요일 봉사"}], ensure_ascii=False)
+    ctx13.eval("importSchedText(%s)" % json.dumps(arr_text))
+    check("최상위 배열도 허용",
+          ctx13.eval("document.querySelector('#toast').textContent") == "1개 일정을 가져왔습니다"
+          and ctx13.eval("LSK.keys('sched:').length") == 5,
+          (ctx13.eval("document.querySelector('#toast').textContent"), ctx13.eval("LSK.keys('sched:').length")))
+
+    ctx13.eval("importSchedText(%s)" % json.dumps(imp_text))
+    check("모두 중복이면 안내",
+          ctx13.eval("document.querySelector('#toast').textContent") == "새로 추가할 일정이 없습니다 (중복 4건)",
+          ctx13.eval("document.querySelector('#toast').textContent"))
+    check("모두 중복이면 건수 유지", ctx13.eval("LSK.keys('sched:').length") == 5)
+
+    # 잘못된 JSON·구조·형식: 기존 일정 그대로, 오류 토스트
+    bad_cases = [
+        ("JSON 아님", "{not json"),
+        ("schedules 없는 객체", json.dumps({"foo": 1})),
+        ("schedules가 배열 아님", json.dumps({"schedules": {"a": 1}})),
+        ("빈 schedules", json.dumps({"format": "volunteer-finder-schedules", "version": 1, "schedules": []})),
+        ("dw 비어 있음", json.dumps({"schedules": [{"t": "dow", "dw": [], "s": "09:00", "e": "10:00", "n": "x"}]})),
+        ("dw 정수 아님", json.dumps({"schedules": [{"t": "dow", "dw": [0, "1"], "s": "09:00", "e": "10:00"}]})),
+        ("dw 범위 밖", json.dumps({"schedules": [{"t": "dow", "dw": [0, 7], "s": "09:00", "e": "10:00"}]})),
+        ("시작 시간 형식", json.dumps({"schedules": [{"t": "dow", "dw": [0], "s": "9:00", "e": "10:00"}]})),
+        ("종료 시간 형식", json.dumps({"schedules": [{"t": "date", "date": "2026-12-24", "s": "09:00", "e": "24:00"}]})),
+        ("날짜 형식", json.dumps({"schedules": [{"t": "date", "date": "2026-13-40", "s": "09:00", "e": "10:00"}]})),
+        ("날짜 형식(슬래시)", json.dumps({"schedules": [{"t": "date", "date": "2026/12/24", "s": "09:00", "e": "10:00"}]})),
+        ("t 없음", json.dumps({"schedules": [{"dw": [0], "s": "09:00", "e": "10:00"}]})),
+        ("항목이 객체 아님", json.dumps({"schedules": ["abc", 1, None]})),
+    ]
+    before_count = ctx13.eval("LSK.keys('sched:').length")
+    before_keys = ctx13.eval("JSON.stringify(LSK.keys('sched:').sort())")
+    for label, text in bad_cases:
+        ctx13.eval("importSchedText(%s)" % json.dumps(text))
+        t = ctx13.eval("document.querySelector('#toast').textContent")
+        check("잘못된 파일 거부: " + label,
+              t == "올바른 일정 파일이 아닙니다"
+              and ctx13.eval("LSK.keys('sched:').length") == before_count
+              and ctx13.eval("JSON.stringify(LSK.keys('sched:').sort())") == before_keys,
+              (t, ctx13.eval("LSK.keys('sched:').length")))
+
+    # 14-4 파일 선택(input change) · 가져오기 후 겹침 필터 즉시 재계산 · value 초기화
+    ctx14 = quickjs.Context()
+    ctx14.eval(stub)
+    ctx14.eval(js)
+    of_progs = [
+        {"id": "p:91", "s": "1365", "r": "성남", "t": "겹치는 환경정화", "o": "성남시", "d": _ds(7),
+         "d2": _ds(7), "st": "11:00", "en": "14:00", "h": 3, "m": 1, "lv": 2, "rt": _ds(3), "w": True, "v": True, "tg": "y"},
+        {"id": "p:92", "s": "1365", "r": "성남", "t": "오후 도서관 정리", "o": "성남시", "d": _ds(7),
+         "d2": _ds(7), "st": "15:00", "en": "17:00", "h": 2, "m": 1, "lv": 1, "rt": _ds(3), "w": True, "v": True, "tg": "y"},
+    ]
+    ctx14.eval("S.all = %s;" % json.dumps(of_progs, ensure_ascii=False))
+    ctx14.eval("S.region='all'; S.maleOnly=false; S.period='all'; S.target='all'; S.freeOnly=true; renderList();")
+    lst0 = ctx14.eval("document.querySelector('#list').innerHTML")
+    check("가져오기 전: 두 봉사 모두 표시", "겹치는 환경정화" in lst0 and "오후 도서관 정리" in lst0)
+    check("가져오기 전: 일정 0건", ctx14.eval("LSK.keys('sched:').length") == 0)
+
+    ctx14.eval("document.querySelector('#importSched').onclick()")
+    check("가져오기 버튼 → 숨긴 파일 입력 클릭",
+          ctx14.eval("document.querySelector('#importSchedFile')._clicked") == 1,
+          ctx14.eval("document.querySelector('#importSchedFile')._clicked"))
+
+    file_doc = {"format": "volunteer-finder-schedules", "version": 1,
+                "exported_at": "2026-12-19T01:00:00.000Z",
+                "schedules": [{"t": "date", "date": _ds(7), "s": "10:00", "e": "13:00", "n": "학원", "k": "sched:in", "ts": 10}]}
+    ctx14.eval("""
+      var inp = document.querySelector('#importSchedFile');
+      inp.value = 'C:\\\\fakepath\\\\volunteer-schedules.json';
+      inp.files = [{ name: 'volunteer-schedules.json', text: function () { return Promise.resolve(%s); } }];
+      inp.onchange();
+    """ % json.dumps(json.dumps(file_doc, ensure_ascii=False)))
+    drain(ctx14)
+    check("파일 선택 후 일정 저장",
+          ctx14.eval("LSK.keys('sched:').length") == 1
+          and json.loads(ctx14.eval("localStorage.getItem('sched:in')") or "{}").get("n") == "학원",
+          ctx14.eval("localStorage.getItem('sched:in')"))
+    check("파일 선택 후 input.value 초기화",
+          ctx14.eval("document.querySelector('#importSchedFile').value") == "",
+          ctx14.eval("document.querySelector('#importSchedFile').value"))
+    lst = ctx14.eval("document.querySelector('#list').innerHTML")
+    hint = ctx14.eval("document.querySelector('#hintline').innerHTML")
+    check("가져오기 후 겹침 필터 즉시 재계산: 겹치는 봉사 숨김",
+          "겹치는 환경정화" not in lst and "오후 도서관 정리" in lst, lst[:200])
+    check("가져오기 후 안내: 일정 겹침 1건 제외됨", "일정 겹침 1건 제외됨" in hint, hint)
+    check("가져오기 후 등록 일정 목록 갱신", "학원" in ctx14.eval("document.querySelector('#schedList').innerHTML"))
+    check("가져오기 토스트",
+          ctx14.eval("document.querySelector('#toast').textContent") == "1개 일정을 가져왔습니다",
+          ctx14.eval("document.querySelector('#toast').textContent"))
+
+    # 같은 파일을 다시 골라도 change 동작(value 초기화 확인)
+    ctx14.eval("""
+      var inp2 = document.querySelector('#importSchedFile');
+      inp2.value = 'C:\\\\fakepath\\\\volunteer-schedules.json';
+      inp2.files = [{ name: 'volunteer-schedules.json', text: function () { return Promise.resolve(%s); } }];
+      inp2.onchange();
+    """ % json.dumps(json.dumps(file_doc, ensure_ascii=False)))
+    drain(ctx14)
+    check("같은 파일 다시 선택: 중복 안내·value 초기화·건수 유지",
+          ctx14.eval("document.querySelector('#toast').textContent") == "새로 추가할 일정이 없습니다 (중복 1건)"
+          and ctx14.eval("document.querySelector('#importSchedFile').value") == ""
+          and ctx14.eval("LSK.keys('sched:').length") == 1,
+          (ctx14.eval("document.querySelector('#toast').textContent"),
+           ctx14.eval("document.querySelector('#importSchedFile').value")))
+
+    ctx14.eval("""
+      var inp3 = document.querySelector('#importSchedFile');
+      inp3.value = 'C:\\\\fakepath\\\\bad.json';
+      inp3.files = [{ name: 'bad.json', text: function () { return Promise.resolve('{broken'); } }];
+      inp3.onchange();
+    """)
+    drain(ctx14)
+    check("잘못된 파일: 토스트·기존 일정 보존·value 초기화",
+          ctx14.eval("document.querySelector('#toast').textContent") == "올바른 일정 파일이 아닙니다"
+          and ctx14.eval("LSK.keys('sched:').length") == 1
+          and ctx14.eval("document.querySelector('#importSchedFile').value") == "",
+          (ctx14.eval("document.querySelector('#toast').textContent"),
+           ctx14.eval("document.querySelector('#importSchedFile').value")))
+
+    # 14-5 편집 모드와 충돌 없음: 편집 중인 키와 같은 k 를 가져와도 덮어쓰지 않고 새 키로 추가
+    ctx15 = quickjs.Context()
+    ctx15.eval(stub)
+    ctx15.eval("localStorage.setItem('sched:a', JSON.stringify({k:'sched:a', t:'dow', dw:[0,1], s:'08:00', e:'09:00', n:'기존', ts:10}));")
+    ctx15.eval(js)
+    ctx15.eval("startEditSched('sched:a');")
+    edit_text = json.dumps({"schedules": [{"t": "dow", "dw": [3], "s": "10:00", "e": "12:00", "n": "새것", "k": "sched:a", "ts": 20}]},
+                           ensure_ascii=False)
+    ctx15.eval("importSchedText(%s)" % json.dumps(edit_text))
+    old = json.loads(ctx15.eval("localStorage.getItem('sched:a')") or "{}")
+    new_list = json.loads(ctx15.eval("JSON.stringify(LSK.keys('sched:').sort().map(k => LSK.get(k)))"))
+    new_item = [x for x in new_list if x.get("n") == "새것"]
+    check("편집 중 가져오기: 편집 키·기존 일정 유지",
+          ctx15.eval("S.editSchedKey") == "sched:a"
+          and old.get("n") == "기존" and old.get("s") == "08:00"
+          and ctx15.eval("document.querySelector('#schedFormTitle').textContent") == "일정 수정", old)
+    check("편집 중 가져오기: 새 일정은 다른 키로 추가",
+          len(new_item) == 1 and new_item[0].get("k") != "sched:a", new_item)
 
     print("\n총 실패 %d건" % len(failures))
     if failures:
