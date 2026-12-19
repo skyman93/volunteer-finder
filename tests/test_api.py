@@ -199,6 +199,56 @@ def main():
     check("refresh 후 api/programs 비어 있지 않음", len(prog2.get("programs") or []) > 0, len(prog2.get("programs") or []))
     check("refresh 응답시간 < 10s", time.time() - t2 < 10, round(time.time() - t2, 1))
 
+    print("\n[9] 1365 실시간 수집 파싱(원문 HTML 구조)")
+    check("build_list p1365.live 필드 존재", "live" in ((meta or {}).get("p1365") or {}), (meta or {}).get("p1365"))
+    sample_html = """
+    <ul class="list_wrap wrap2">
+    <li><input type="hidden" id="progrmRegistNo_111111" name="progrmRegistNo" value="111111">
+    <a href="javascript:show(111111)" class="list">
+    <div class="tag_g vols-tag"><div class="tagWrap"><div>
+      <div class="ing blue"><!-- 봉사 분야 --><ul><li>시간인증</li><li>오프라인</li><li>환경ㆍ생태계보호</li></ul></div>
+      <div class="txts"><div class="tit_board_list"> 용인 환경정화 봉사 </div></div>
+    </div>
+    <div class="vols-location"><div><span> 경기도 용인시 </span></div><!-- <span class="divider"></span> --><div><!-- 모집기관 --><span> 용인환경센터 </span></div></div>
+    </div>
+    <div class="close_dDay vols-Dday"><div class="end">모집중</div><div class="tit">금일<span>마감</span></div></div>
+    </div>
+    <div class="txts txts_pc_ver"><div class="board_data normal time_cptn vols-table-wrap"><ul class="vols-table">
+    <li><ul><li><div><p>봉사기간</p><span> 2026.12.20 ~ 2026.12.20 </span></div></li>
+    <li><div><p>봉사시간</p><span> 9 : 00 ~ 12 : 00 </span></div></li></ul></li>
+    <li><div><p>모집기간</p><span> 2026.12.01 ~ 2026.12.19 </span></div></li></ul>
+    <div style="display:flex; gap:1.5em;"><div><p>인정시간</p><span>최대 3시간</span></div><div><p>신청대상</p><span> 성인·청소년 </span></div></div>
+    </div></div>
+    </a></li>
+    </ul>
+    """
+    items = mod.parse_1365_page(sample_html, "용인")
+    check("항목 1건 파싱", len(items) == 1, len(items))
+    it = items[0] if items else {}
+    check("id·제목·지역", it.get("id") == "111111" and it.get("t") == "용인 환경정화 봉사" and it.get("r") == "용인", it)
+    check("기관·분야·방식(주석 건너뜀)", it.get("o") == "용인환경센터" and it.get("cat") == "환경ㆍ생태계보호"
+          and it.get("mode") == "오프라인", (it.get("o"), it.get("cat"), it.get("mode")))
+    check("날짜·시간·시간수", (it.get("d"), it.get("d2"), it.get("st"), it.get("en"), it.get("h"))
+          == ("2026-12-20", "2026-12-20", "09:00", "12:00", 3), it)
+    check("모집기간·대상·남학생 가능", (it.get("rf"), it.get("rt"), it.get("target"), it.get("m"))
+          == ("2026-12-01", "2026-12-19", "성인·청소년", 1), it)
+    check("요일(2026-12-20 일요일=6)", it.get("dw") == [6], it.get("dw"))
+
+    # 1365.go.kr에 망이 막힌 환경: 실시간 수집은 None을 돌려주고 스냅샷으로 폴백해야 한다
+    class _DeadSession:
+        def __init__(self):
+            self.headers = {}
+            self.cookies = type("C", (), {"get_dict": lambda self: {}})()
+        def get(self, *a, **k):
+            raise OSError("blocked")
+    old_session = mod.requests.Session
+    mod.requests.Session = _DeadSession
+    try:
+        check("막힌 환경에서 scrape_1365_live → None", mod.scrape_1365_live(time.time() + 2) is None)
+    finally:
+        mod.requests.Session = old_session
+    check("스냅샷 폴백 데이터 유지(p:* 항목)", any(str(p.get("id")).startswith("p:") for p in progs))
+
     print("\n총 %.1fs · 실패 %d건" % (time.time() - t0, len(failures)))
     if failures:
         print("실패 항목: " + ", ".join(failures))

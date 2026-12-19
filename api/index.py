@@ -782,6 +782,8 @@ def parse_1365_page(html, region_label=""):
         seen.add(pid)
         end = marks[i + 1].start() if i + 1 < len(marks) else len(html)
         blk = html[m.start():min(end, m.start() + 16000)]
+        # 주석(<!-- 봉사 분야 -->, <!-- <span class="divider"></span> -->)을 먼저 걷어낸다
+        blk = re.sub(r"<!--.*?-->", " ", blk, flags=re.S)
         m_t = re.search(r'<div class="tit_board_list">\s*(.*?)\s*</div>', blk, re.S)
         title = clean(m_t.group(1)) if m_t else ""
         if not title:
