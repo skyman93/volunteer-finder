@@ -1230,10 +1230,26 @@ def health():
 def _diag1365():
     t0 = time.time()
     live = scrape_1365_live(time.time() + 12)
-    if not live:
-        return jsonify(ok=False, ms=int((time.time() - t0) * 1000))
-    return jsonify(ok=True, ms=int((time.time() - t0) * 1000), fetched_at=live["fetched_at"],
-                   count=live["count"], counts=live["counts"], samples=live["items"][:4])
+    out = {"ok": bool(live), "ms": int((time.time() - t0) * 1000)}
+    if live:
+        out.update(fetched_at=live["fetched_at"], count=live["count"], counts=live["counts"],
+                   samples=live["items"][:2])
+    # 쿠키 없이 바로 POST해도 되는지(폼 GET 2.4초 생략 가능한지) 확인
+    try:
+        today = today_kst()
+        data = {"searchFlag": "search", "requstSe": "Y", "reqConfirm": "N", "flag": "A01",
+                "searchHopeArea1": "6110000", "searchHopeArea2": "", "searchSrvcStts": "0",
+                "yngbgsPosblAt": "Y", "searchProgrmBgnde": today.isoformat(),
+                "searchProgrmEndde": (today + datetime.timedelta(days=90)).isoformat(),
+                "searchWeek": "0", "searchRequstSe": "on", "cPage": "1"}
+        t1 = time.time()
+        rr = requests.post(LIVE1365_PAGE, data=data, headers=HEADERS, timeout=(3, 8))
+        its = parse_1365_page(_decode_1365(rr), "서울")
+        out["stateless_post"] = {"status": rr.status_code, "ms": int((time.time() - t1) * 1000),
+                                "len": len(rr.content), "items": len(its)}
+    except Exception as e:
+        out["stateless_post"] = {"error": "%s: %s" % (type(e).__name__, str(e)[:120])}
+    return jsonify(out)
 
 
 # ---------------------------------------------------------------- Vercel 진입점
