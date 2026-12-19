@@ -994,6 +994,40 @@ def health():
     return jsonify(ok=True, today=str(today_kst()))
 
 
+# [임시 진단] Vercel(icn1)에서 1365.go.kr 목록을 실제로 받아올 수 있는지·얼마나 걸리는지 측정
+@app.get("/api/_diag1365")
+def _diag1365():
+    out = {}
+    try:
+        t0 = time.time()
+        s = requests.Session()
+        s.headers.update(HEADERS)
+        r = s.get("https://www.1365.go.kr/vols/1572247904127/partcptn/timeCptn.do", timeout=(5, 12))
+        out["get"] = {"status": r.status_code, "ms": int((time.time() - t0) * 1000), "len": len(r.text),
+                      "cookies": list(s.cookies.keys())}
+        t1 = time.time()
+        r2 = s.post("https://www.1365.go.kr/vols/P9210/mber/volsMberJson.do",
+                    data={"type": "hopeAreaListUnity", "upper": "6410000", "engnSe": "4"}, timeout=(5, 12))
+        out["area"] = {"status": r2.status_code, "ms": int((time.time() - t1) * 1000), "len": len(r2.text),
+                       "head": r2.text[:300]}
+        t2 = time.time()
+        data = {"searchFlag": "search", "requstSe": "Y", "reqConfirm": "N", "firstSearch": "", "hopea1": "",
+                "hopea2": "", "flag": "A01", "listType": "", "searchRcognSrvcTime": "", "titleNm": "",
+                "searchHopeArea1": "6410000", "searchHopeArea2": "", "searchHopeSrvc1": "", "searchSrvcTarget": "",
+                "searchSrvcStts": "0", "yngbgsPosblAt": "Y", "searchProgrmBgnde": "2026-12-19",
+                "searchProgrmEndde": "2027-03-19", "searchQualOblig": "", "searchQualMdOblig": "", "searchQualJmCd": "",
+                "searchWeek": "0", "searchRequstSe": "on", "searchActOnline": "", "searchKeyword": "",
+                "searchNanmmbyNm": "", "cPage": "1"}
+        r3 = s.post("https://www.1365.go.kr/vols/1572247904127/partcptn/timeCptn.do", data=data, timeout=(5, 15))
+        txt = r3.text
+        out["list"] = {"status": r3.status_code, "ms": int((time.time() - t2) * 1000), "len": len(txt),
+                       "items": txt.count("name=\"progrmRegistNo\""),
+                       "has_title": "tit_board_list" in txt}
+    except Exception as e:
+        out["error"] = "%s: %s" % (type(e).__name__, str(e)[:200])
+    return jsonify(out)
+
+
 # ---------------------------------------------------------------- Vercel 진입점
 # Vercel 은 리라이트(/api/(.*) -> /api/index.py)를 거쳐 이 함수로 요청을 보낸다.
 # 런타임이 PATH_INFO 를 함수 경로로 바꿔 넘기는 경우에만 원래 경로로 되돌린다.
