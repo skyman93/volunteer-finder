@@ -830,35 +830,24 @@ def parse_1365_page(html, region_label=""):
 
 def scrape_1365_live(deadline):
     """1365.go.kr 모집중·청소년 공고를 백엔드에서 직접 받아온다.
+    무세션 POST로도 목록이 내려와(폼 GET 생것) 필요한 시간이 3초 안쪽이다.
     한 지역이라도 비면 부분 결과로 스냅샷을 대신하지 않도록 None을 돌려준다(스냅샷 폴백).
     """
+    codes = dict(LIVE1365_FALLBACK_AREA2)
     try:
-        s = requests.Session()
-        s.headers.update(HEADERS)
-        r = s.get(LIVE1365_PAGE, timeout=(3, 6))
-        r.raise_for_status()
-        if time.time() > deadline:
-            return None
-    except Exception:
-        return None
-    codes = {}
-    try:
-        ra = s.post(LIVE1365_AREA, data={"type": "hopeAreaListUnity", "upper": "6410000", "engnSe": "4"},
-                    timeout=(2, 4))
+        ra = requests.post(LIVE1365_AREA, data={"type": "hopeAreaListUnity", "upper": "6410000", "engnSe": "4"},
+                           headers=HEADERS, timeout=(2, 4))
         for it in (ra.json().get("list") or []):
             nm = it.get("codeNm") or ""
-            if nm:
+            if nm and it.get("code"):
                 codes[nm] = it.get("code")
     except Exception:
         pass
     today = today_kst()
     end = today + datetime.timedelta(days=90)
-    cookies = s.cookies.get_dict()
     tasks = []
     for label, area1, area2_name, pages in LIVE1365_REGIONS:
         area2 = codes.get(area2_name, "") if area2_name else ""
-        if area2_name and not area2:
-            area2 = LIVE1365_FALLBACK_AREA2.get(area2_name, "")
         for pg in range(1, pages + 1):
             tasks.append((label, area1, area2, pg))
 
@@ -874,12 +863,12 @@ def scrape_1365_live(deadline):
             "searchRequstSe": "on", "searchActOnline": "", "searchKeyword": "", "searchNanmmbyNm": "",
             "cPage": str(pg),
         }
-        rr = requests.post(LIVE1365_PAGE, data=data, headers=HEADERS, cookies=cookies, timeout=(3, 6))
+        rr = requests.post(LIVE1365_PAGE, data=data, headers=HEADERS, timeout=(3, 6))
         rr.raise_for_status()
         return label, pg, parse_1365_page(_decode_1365(rr), label)
 
     items, ok_labels = [], set()
-    ex = ThreadPoolExecutor(max_workers=6)
+    ex = ThreadPoolExecutor(max_workers=8)
     try:
         futs = [ex.submit(fetch, t) for t in tasks]
         done, _ = wait(futs, timeout=max(0.3, deadline - time.time()))
@@ -1220,36 +1209,24 @@ def refresh():
                    errors=data.get("errors", []))
 
 
+@app.get("/api/src1365")
+def src1365():
+    """다른 백엔드(피클 미니앱)가 1365 공고만 가져가는 보조 라우트.
+    1365.go.kr에 직접 닿는 이 백엔드에서 지금 실시간으로 받아온 1365 항목을 돌려준다(실패 시 스냅샷).
+    """
+    live = scrape_1365_live(time.time() + LIVE1365_BUDGET) if probe_1365().get("direct") else None
+    if live and live.get("items"):
+        return jsonify(ok=True, live=True, fetched_at=live.get("fetched_at"),
+                       counts=live.get("counts") or {}, items=live["items"])
+    snap = load_1365_snapshot()
+    items = snap.get("items") or []
+    return jsonify(ok=bool(items), live=False, fetched_at=snap.get("fetched_at"),
+                   counts=snap.get("counts") or {}, items=items)
+
+
 @app.get("/api/health")
 def health():
     return jsonify(ok=True, today=str(today_kst()))
-
-
-# [임시 진단] Vercel(icn1)에서 1365.go.kr 실시간 수집이 되는지·파싱이 맞는지 확인
-@app.get("/api/_diag1365")
-def _diag1365():
-    t0 = time.time()
-    live = scrape_1365_live(time.time() + 12)
-    out = {"ok": bool(live), "ms": int((time.time() - t0) * 1000)}
-    if live:
-        out.update(fetched_at=live["fetched_at"], count=live["count"], counts=live["counts"],
-                   samples=live["items"][:2])
-    # 쿠키 없이 바로 POST해도 되는지(폼 GET 2.4초 생략 가능한지) 확인
-    try:
-        today = today_kst()
-        data = {"searchFlag": "search", "requstSe": "Y", "reqConfirm": "N", "flag": "A01",
-                "searchHopeArea1": "6110000", "searchHopeArea2": "", "searchSrvcStts": "0",
-                "yngbgsPosblAt": "Y", "searchProgrmBgnde": today.isoformat(),
-                "searchProgrmEndde": (today + datetime.timedelta(days=90)).isoformat(),
-                "searchWeek": "0", "searchRequstSe": "on", "cPage": "1"}
-        t1 = time.time()
-        rr = requests.post(LIVE1365_PAGE, data=data, headers=HEADERS, timeout=(3, 8))
-        its = parse_1365_page(_decode_1365(rr), "서울")
-        out["stateless_post"] = {"status": rr.status_code, "ms": int((time.time() - t1) * 1000),
-                                "len": len(rr.content), "items": len(its)}
-    except Exception as e:
-        out["stateless_post"] = {"error": "%s: %s" % (type(e).__name__, str(e)[:120])}
-    return jsonify(out)
 
 
 # ---------------------------------------------------------------- Vercel 진입점

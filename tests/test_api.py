@@ -249,6 +249,14 @@ def main():
         mod.requests.Session = old_session
     check("스냅샷 폴백 데이터 유지(p:* 항목)", any(str(p.get("id")).startswith("p:") for p in progs))
 
+    # 미니앱 백엔드가 가져가는 1365 단독 라우트 — 막힌 환경에서는 스냅샷으로 폴백
+    r = client.get("/api/src1365")
+    s13 = r.get_json() or {}
+    check("/api/src1365 200", r.status_code == 200, r.status_code)
+    check("/api/src1365 ok·items", s13.get("ok") is True and len(s13.get("items") or []) >= 100, len(s13.get("items") or []))
+    check("/api/src1365 스냅샷 폴백(live=false) + fetched_at", s13.get("live") is False
+          and s13.get("fetched_at") == mod.load_1365_snapshot().get("fetched_at"), s13.get("fetched_at"))
+
     print("\n총 %.1fs · 실패 %d건" % (time.time() - t0, len(failures)))
     if failures:
         print("실패 항목: " + ", ".join(failures))
