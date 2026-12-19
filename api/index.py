@@ -583,8 +583,11 @@ def portal_1365_meta(data):
     snap_when = (p1365.get("fetched_at") or "").replace("T", " ")[:16] or "시각 미상"
     why = probe.get("why") or "연결 차단"
     if snap_n and direct:
-        note = ("1365.go.kr 모집중·청소년 공고를 브라우저로 직접 받아 둔 스냅샷(%s 동기화)으로 합쳤습니다. "
-                "이 백엔드에서는 1365.go.kr 직접 연결도 열려 있습니다." % snap_when)
+        if p1365.get("live"):
+            note = "1365.go.kr 모집중·청소년 공고를 이 백엔드에서 직접 받아와 합쳤습니다 · 동기화 %s." % snap_when
+        else:
+            note = ("1365.go.kr 모집중·청소년 공고는 브라우저로 직접 받아 둔 스냅샷(%s 동기화) 기준입니다. "
+                    "이 백엔드에서는 1365.go.kr 직접 연결이 열려 있지만 이번 조회는 비어 스냅샷을 썼습니다." % snap_when)
     elif snap_n:
         note = ("1365.go.kr 모집중·청소년 공고는 브라우저로 직접 받아 둔 스냅샷(%s 동기화) 기준입니다. "
                 "1365.go.kr 본사는 이 백엔드에서 직접 연결할 수 없어(%s) 열 때마다 새로 받아오지는 못합니다."
@@ -702,6 +705,212 @@ def dedupe_1365(base, extra):
     return out
 
 
+# ---------------------------------------------------------------- 1365 실시간 수집
+# Vercel(icn1)에서는 1365.go.kr에 직접 닿기 때문에, 진입 시 api/refresh가 1365 목록도
+# 바로 받아온다. 미니앱 백엔드처럼 1365.go.kr TCP 443이 막힌 환경(probe_1365.direct=false)
+# 에서는 이 경로를 타지 않고 1365_snapshot.json을 그대로 쓴다.
+LIVE1365_PAGE = "https://www.1365.go.kr/vols/1572247904127/partcptn/timeCptn.do"
+LIVE1365_AREA = "https://www.1365.go.kr/vols/P9210/mber/volsMberJson.do"
+LIVE1365_BUDGET = 12.0   # 1365 실시간 수집 예산(초). dovol·성남 스크래핑과 병행한다.
+LIVE1365_FALLBACK_AREA2 = {"용인시": "4050000", "성남시": "3780000"}
+LIVE1365_REGIONS = (("용인", "6410000", "용인시", 5),
+                    ("성남", "6410000", "성남시", 3),
+                    ("서울", "6110000", "", 3))
+
+
+def _decode_1365(resp):
+    raw = resp.content
+    txt = raw.decode("utf-8", "ignore")
+    if "봉사기간" not in txt and "tit_board_list" not in txt:
+        txt = raw.decode("euc-kr", "ignore")
+    return txt
+
+
+def _d1365_dates(text):
+    m = re.findall(r"(\d{4})\.(\d{2})\.(\d{2})", text or "")
+    if not m:
+        return None, None
+    a = "-".join(m[0])
+    b = "-".join(m[1]) if len(m) > 1 else a
+    return a, b
+
+
+def _d1365_hm(text):
+    m = re.search(r"(\d{1,2})\s*:\s*(\d{2})\s*~\s*(\d{1,2})\s*:\s*(\d{2})", text or "")
+    if not m:
+        return None, None
+    return "%02d:%s" % (int(m.group(1)), m.group(2)), "%02d:%s" % (int(m.group(3)), m.group(4))
+
+
+def _d1365_hours(text):
+    m = re.search(r"(\d+)\s*시간", text or "")
+    return int(m.group(1)) if m else None
+
+
+def _d1365_region(region_text, fallback=""):
+    rt = (region_text or "").replace(" ", "")
+    if rt.startswith("서울"):
+        return "서울"
+    if "용인" in rt:
+        return "용인"
+    if "성남" in rt:
+        return "성남"
+    if rt:
+        parts = rt.split()
+        return parts[0]
+    return fallback
+
+
+def _d1365_male(title, target):
+    for w in FEMALE_ONLY:
+        if w in (title or ""):
+            return 0
+    if target and "청소년" in target:
+        return 1
+    return -1
+
+
+def parse_1365_page(html, region_label=""):
+    """timeCptn.do 목록 HTML 에서 공고를 뽑아 1365_snapshot.json items 와 같은 모양의 dict 로 돌려준다."""
+    out = []
+    marks = list(re.finditer(r'progrmRegistNo_(\d+)', html or ""))
+    seen = set()
+    for i, m in enumerate(marks):
+        pid = m.group(1)
+        if pid in seen:
+            continue
+        seen.add(pid)
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(html)
+        blk = html[m.start():min(end, m.start() + 16000)]
+        m_t = re.search(r'<div class="tit_board_list">\s*(.*?)\s*</div>', blk, re.S)
+        title = clean(m_t.group(1)) if m_t else ""
+        if not title:
+            continue
+        m_tag = re.search(r'<div class="ing[^"]*"[^>]*>\s*<ul>(.*?)</ul>', blk, re.S)
+        tags = [clean(x) for x in re.findall(r"<li[^>]*>(.*?)</li>", m_tag.group(1), re.S)] if m_tag else []
+        mode, cat = "", ""
+        for t in tags:
+            if not mode and ("온라인" in t or "오프라인" in t):
+                mode = t
+            elif t and t not in ("시간인증", "활동인증") and not cat:
+                cat = t
+        i_loc = blk.find("vols-location")
+        seg = ""
+        if i_loc >= 0:
+            j_end = blk.find("close_dDay", i_loc)
+            seg = blk[i_loc:j_end if j_end > i_loc else i_loc + 2000]
+        spans = [clean(x) for x in re.findall(r"<span[^>]*>(.*?)</span>", seg, re.S)]
+        region_text = spans[0] if spans else ""
+        org = spans[1] if len(spans) > 1 else ""
+        kv = {}
+        for lab, val in re.findall(r"<p[^>]*>\s*([^<]+?)\s*</p>\s*<span[^>]*>(.*?)</span>", blk, re.S):
+            lab = clean(lab)
+            if lab and lab not in kv:
+                kv[lab] = clean(val)
+        d0, d1 = _d1365_dates(kv.get("봉사기간"))
+        if d0 and not d1:
+            d1 = d0
+        st, en = _d1365_hm(kv.get("봉사시간"))
+        rf, rt = _d1365_dates(kv.get("모집기간"))
+        target = kv.get("신청대상", "")
+        r = _d1365_region(region_text, region_label)
+        out.append({
+            "id": pid, "r": r, "g": (region_text.split()[-1] if region_text else ""),
+            "t": title, "o": org, "cat": cat, "mode": mode,
+            "d": d0, "d2": d1, "st": st, "en": en,
+            "h": _d1365_hours(kv.get("인정시간")), "rf": rf, "rt": rt,
+            "target": target, "m": _d1365_male(title, target),
+            "dw": dows_between(d0, d1) if d0 else [],
+            "url": LIVE1365_PAGE + "?type=show&progrmRegistNo=" + pid,
+        })
+    return out
+
+
+def scrape_1365_live(deadline):
+    """1365.go.kr 모집중·청소년 공고를 백엔드에서 직접 받아온다.
+    한 지역이라도 비면 부분 결과로 스냅샷을 대신하지 않도록 None을 돌려준다(스냅샷 폴백).
+    """
+    try:
+        s = requests.Session()
+        s.headers.update(HEADERS)
+        r = s.get(LIVE1365_PAGE, timeout=(3, 6))
+        r.raise_for_status()
+        if time.time() > deadline:
+            return None
+    except Exception:
+        return None
+    codes = {}
+    try:
+        ra = s.post(LIVE1365_AREA, data={"type": "hopeAreaListUnity", "upper": "6410000", "engnSe": "4"},
+                    timeout=(2, 4))
+        for it in (ra.json().get("list") or []):
+            nm = it.get("codeNm") or ""
+            if nm:
+                codes[nm] = it.get("code")
+    except Exception:
+        pass
+    today = today_kst()
+    end = today + datetime.timedelta(days=90)
+    cookies = s.cookies.get_dict()
+    tasks = []
+    for label, area1, area2_name, pages in LIVE1365_REGIONS:
+        area2 = codes.get(area2_name, "") if area2_name else ""
+        if area2_name and not area2:
+            area2 = LIVE1365_FALLBACK_AREA2.get(area2_name, "")
+        for pg in range(1, pages + 1):
+            tasks.append((label, area1, area2, pg))
+
+    def fetch(task):
+        label, area1, area2, pg = task
+        data = {
+            "searchFlag": "search", "requstSe": "Y", "reqConfirm": "N", "firstSearch": "",
+            "hopea1": "", "hopea2": "", "flag": "A01", "listType": "", "searchRcognSrvcTime": "",
+            "titleNm": "", "searchHopeArea1": area1, "searchHopeArea2": area2, "searchHopeSrvc1": "",
+            "searchSrvcTarget": "", "searchSrvcStts": "0", "yngbgsPosblAt": "Y",
+            "searchProgrmBgnde": today.isoformat(), "searchProgrmEndde": end.isoformat(),
+            "searchQualOblig": "", "searchQualMdOblig": "", "searchQualJmCd": "", "searchWeek": "0",
+            "searchRequstSe": "on", "searchActOnline": "", "searchKeyword": "", "searchNanmmbyNm": "",
+            "cPage": str(pg),
+        }
+        rr = requests.post(LIVE1365_PAGE, data=data, headers=HEADERS, cookies=cookies, timeout=(3, 6))
+        rr.raise_for_status()
+        return label, pg, parse_1365_page(_decode_1365(rr), label)
+
+    items, ok_labels = [], set()
+    ex = ThreadPoolExecutor(max_workers=6)
+    try:
+        futs = [ex.submit(fetch, t) for t in tasks]
+        done, _ = wait(futs, timeout=max(0.3, deadline - time.time()))
+        for f in done:
+            try:
+                label, pg, its = f.result()
+            except Exception:
+                continue
+            if its:
+                ok_labels.add(label)
+                items.extend(its)
+    finally:
+        ex.shutdown(wait=False)
+    if not all(lbl in ok_labels for lbl, _, _, _ in LIVE1365_REGIONS):
+        return None
+    uniq, seen = [], set()
+    for it in items:
+        if it["id"] in seen:
+            continue
+        seen.add(it["id"])
+        uniq.append(it)
+    counts = {"용인": 0, "성남": 0, "서울": 0}
+    for it in uniq:
+        counts[it["r"]] = counts.get(it["r"], 0) + 1
+    return {
+        "fetched_at": datetime.datetime.now(KST).isoformat(timespec="seconds"),
+        "source": "1365 자원봉사포털 시간인증봉사 목록 (백엔드 직접 조회)",
+        "counts": counts,
+        "count": len(uniq),
+        "items": uniq,
+    }
+
+
 # ---------------------------------------------------------------- 목록 조립
 def build_list(force=False):
     key = "list:v3"
@@ -710,12 +919,17 @@ def build_list(force=False):
         if cached:
             return cached
 
-    deadline = time.time() + SCRAPE_BUDGET
+    t_build = time.time()
+    deadline = t_build + SCRAPE_BUDGET
+    live_direct = bool(probe_1365().get("direct"))
+    live_deadline = t_build + LIVE1365_BUDGET
     dovol, sn, total_sn, errors = [], [], 0, []
 
-    with ThreadPoolExecutor(max_workers=2) as ex:
+    ex = ThreadPoolExecutor(max_workers=3)
+    try:
         f_sn = ex.submit(scrape_seongnam, deadline)
         f_dv = ex.submit(scrape_dovol, deadline)
+        f_1365 = ex.submit(scrape_1365_live, live_deadline) if live_direct else None
         done, _ = wait([f_sn, f_dv], timeout=max(1.0, deadline - time.time()))
         if f_dv in done:
             try:
@@ -731,9 +945,21 @@ def build_list(force=False):
                 errors.append("seongnam:%s" % type(e).__name__)
         else:
             errors.append("seongnam:timeout")
+        live1365 = None
+        if f_1365 is not None:
+            done1365, _ = wait([f_1365], timeout=max(0.3, live_deadline - time.time()))
+            if f_1365 in done1365:
+                try:
+                    live1365 = f_1365.result()
+                except Exception:
+                    live1365 = None
+    finally:
+        ex.shutdown(wait=False)
 
     snap1365 = load_1365_snapshot()
-    raw1365 = snapshot_1365_items(snap1365)
+    is_live_1365 = bool(live1365 and live1365.get("items"))
+    used1365 = live1365 if is_live_1365 else snap1365
+    raw1365 = snapshot_1365_items(used1365)
     merged1365 = dedupe_1365(dovol + sn, raw1365)
     programs = dovol + sn + merged1365
     today = today_kst()
@@ -788,14 +1014,17 @@ def build_list(force=False):
              "note": "youth.go.kr 봉사활동 모집 목록"},
             {"name": "1365·성남센터", "ok": bool(sn), "n": len(sn),
              "note": "volunteer.seongnam.go.kr 모집중 공고"},
-            {"name": "1365 포털(브라우저 동기화)", "ok": bool(merged1365), "n": len(merged1365),
-             "note": "1365.go.kr 모집중·청소년 공고 · 용인 5p·성남 3p·서울 3p"},
+            {"name": ("1365 포털(실시간)" if is_live_1365 else "1365 포털(브라우저 동기화)"),
+             "ok": bool(merged1365), "n": len(merged1365),
+             "note": ("1365.go.kr 모집중·청소년 공고 · 백엔드 직접 조회" if is_live_1365
+                      else "1365.go.kr 모집중·청소년 공고 · 용인 5p·성남 3p·서울 3p")},
         ],
         "p1365": {
             "count": len(merged1365),
             "collected": len(raw1365),
-            "fetched_at": snap1365.get("fetched_at"),
-            "counts": snap1365.get("counts") or {},
+            "fetched_at": used1365.get("fetched_at"),
+            "counts": used1365.get("counts") or {},
+            "live": is_live_1365,
         },
         "targets": {k: sum(1 for p in programs if k in (p.get("tg") or "")) for k in TG_ORDER},
         "sn_total": total_sn,
@@ -994,38 +1223,15 @@ def health():
     return jsonify(ok=True, today=str(today_kst()))
 
 
-# [임시 진단] Vercel(icn1)에서 1365.go.kr 목록을 실제로 받아올 수 있는지·얼마나 걸리는지 측정
+# [임시 진단] Vercel(icn1)에서 1365.go.kr 실시간 수집이 되는지·파싱이 맞는지 확인
 @app.get("/api/_diag1365")
 def _diag1365():
-    out = {}
-    try:
-        t0 = time.time()
-        s = requests.Session()
-        s.headers.update(HEADERS)
-        r = s.get("https://www.1365.go.kr/vols/1572247904127/partcptn/timeCptn.do", timeout=(5, 12))
-        out["get"] = {"status": r.status_code, "ms": int((time.time() - t0) * 1000), "len": len(r.text),
-                      "cookies": list(s.cookies.keys())}
-        t1 = time.time()
-        r2 = s.post("https://www.1365.go.kr/vols/P9210/mber/volsMberJson.do",
-                    data={"type": "hopeAreaListUnity", "upper": "6410000", "engnSe": "4"}, timeout=(5, 12))
-        out["area"] = {"status": r2.status_code, "ms": int((time.time() - t1) * 1000), "len": len(r2.text),
-                       "head": r2.text[:300]}
-        t2 = time.time()
-        data = {"searchFlag": "search", "requstSe": "Y", "reqConfirm": "N", "firstSearch": "", "hopea1": "",
-                "hopea2": "", "flag": "A01", "listType": "", "searchRcognSrvcTime": "", "titleNm": "",
-                "searchHopeArea1": "6410000", "searchHopeArea2": "", "searchHopeSrvc1": "", "searchSrvcTarget": "",
-                "searchSrvcStts": "0", "yngbgsPosblAt": "Y", "searchProgrmBgnde": "2026-12-19",
-                "searchProgrmEndde": "2027-03-19", "searchQualOblig": "", "searchQualMdOblig": "", "searchQualJmCd": "",
-                "searchWeek": "0", "searchRequstSe": "on", "searchActOnline": "", "searchKeyword": "",
-                "searchNanmmbyNm": "", "cPage": "1"}
-        r3 = s.post("https://www.1365.go.kr/vols/1572247904127/partcptn/timeCptn.do", data=data, timeout=(5, 15))
-        txt = r3.text
-        out["list"] = {"status": r3.status_code, "ms": int((time.time() - t2) * 1000), "len": len(txt),
-                       "items": txt.count("name=\"progrmRegistNo\""),
-                       "has_title": "tit_board_list" in txt}
-    except Exception as e:
-        out["error"] = "%s: %s" % (type(e).__name__, str(e)[:200])
-    return jsonify(out)
+    t0 = time.time()
+    live = scrape_1365_live(time.time() + 12)
+    if not live:
+        return jsonify(ok=False, ms=int((time.time() - t0) * 1000))
+    return jsonify(ok=True, ms=int((time.time() - t0) * 1000), fetched_at=live["fetched_at"],
+                   count=live["count"], counts=live["counts"], samples=live["items"][:4])
 
 
 # ---------------------------------------------------------------- Vercel 진입점
