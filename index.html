@@ -290,7 +290,7 @@ footer.foot{padding:14px 0 26px;font-size:11px;color:var(--ink3);line-height:1.7
             <button data-p="all" aria-pressed="false">전체</button>
           </div>
           <button class="tgl" id="maleTgl" aria-pressed="true"><span class="box">✓</span>남학생 가능만</button>
-          <button class="tgl" id="freeTgl" aria-pressed="false"><span class="box"></span>빈 시간만</button>
+          <button class="tgl" id="freeTgl" aria-pressed="true"><span class="box">✓</span>빈 시간만</button>
           <select class="sortsel" id="sortSel" aria-label="정렬">
             <option value="date">활동일 순</option>
             <option value="due">마감 임박순</option>
@@ -387,7 +387,8 @@ const DOWS = ['월','화','수','목','금','토','일'];
 
 const S = {
   all: [], meta: {}, details: {}, tab: 'find',
-  region: 'all', period: 'wv', maleOnly: true, freeOnly: false, sort: 'date', target: 'all',
+  /* freeOnly(빈 시간만): 내 일정과 겹치는 봉사를 검색 결과에서 기본으로 숨긴다. */
+  region: 'all', period: 'wv', maleOnly: true, freeOnly: true, sort: 'date', target: 'all',
   schedType: 'dow', dowPick: [0,1,2,3,4],
 };
 try {
@@ -494,13 +495,18 @@ function renderTargets() {
   $$('#targetSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tg === S.target)));
 }
 
-function passFilter(p, schedList) {
+function passBase(p) {
   if (S.region !== 'all' && p.r !== S.region && p.r !== '전국') return false;
   if (S.target !== 'all' && !tgHas(p, S.target)) return false;
   if (S.maleOnly && p.m === 0) return false;
   if (S.period === 'w' && !p.w) return false;
   if (S.period === 'v' && !p.v) return false;
   if (S.period === 'wv' && !p.w && !p.v) return false;
+  return true;
+}
+
+function passFilter(p, schedList) {
+  if (!passBase(p)) return false;
   if (S.freeOnly && conflictOf(p, schedList) === 'yes') return false;
   return true;
 }
@@ -561,17 +567,20 @@ function cardHtml(p, schedList) {
 
 function renderList() {
   const schedList = scheds();
-  const items = S.all.filter(p => passFilter(p, schedList)).sort(sortList);
+  const base = S.all.filter(passBase);
+  const items = base.filter(p => passFilter(p, schedList)).sort(sortList);
   const box = $('#list');
   const hiddenMale = S.all.filter(p => p.m === 0).length;
   const total = S.all.filter(p => (S.region === 'all' || p.r === S.region || p.r === '전국')).length;
+  const hiddenConflict = S.freeOnly ? base.filter(p => conflictOf(p, schedList) === 'yes').length : 0;
 
   $('#hintline').innerHTML =
     `<span>조건에 맞는 <b>${items.length}</b>건 / ${total}건</span>` +
     (S.target !== 'all' ? `<button id="clearTg">모집 대상: ${esc(TG_LABEL[S.target])}만 보는 중</button>` : '') +
     (S.maleOnly && hiddenMale ? `<button id="showFemale">여학생 전용 ${hiddenMale}건 제외됨</button>` : '') +
     `<button id="lvInfo">난이도 기준</button>` +
-    (S.freeOnly ? '<button id="clearSchedHint">내 일정 기준으로 거르는 중</button>' : '');
+    (S.freeOnly && hiddenConflict ? `<button id="clearSchedHint">일정 겹침 ${hiddenConflict}건 제외됨</button>`
+      : (S.freeOnly && schedList.length ? '<button id="clearSchedHint">내 일정 기준으로 거르는 중</button>' : ''));
 
   if (!items.length) {
     box.innerHTML = emptyHtml();

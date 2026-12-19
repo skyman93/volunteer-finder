@@ -12,9 +12,10 @@
       style: {},
       classList: { add: function () {}, remove: function () {}, contains: function () { return false; }, toggle: function () {} },
       children: [],
-      setAttribute: function () {},
-      getAttribute: function () { return null; },
-      removeAttribute: function () {},
+      _attrs: {},
+      setAttribute: function (k, v) { this._attrs[k] = String(v); },
+      getAttribute: function (k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; },
+      removeAttribute: function (k) { delete this._attrs[k]; },
       addEventListener: function () {},
       removeEventListener: function () {},
       appendChild: function () {},
@@ -100,6 +101,8 @@
   };
   globalThis.alert = function () {};
   globalThis.confirm = function () { return true; };
+  globalThis.setTimeout = function () { return 0; };
+  globalThis.clearTimeout = function () {};
   globalThis.Intl = globalThis.Intl || {};
   globalThis.__El = El;
 })();
